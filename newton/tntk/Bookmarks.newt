@@ -1,0 +1,141 @@
+// Durable, application-owned preferences. Write through a copied entry before publishing state.
+OboeBookmarks := {
+  defaults:kOboeDefaultBookmarks,prefs:nil,urls:OboeURL,limits:kOboeLimits,
+  Init:func() begin
+    self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{version:1,bookmarks:[]});
+    if not HasSlot(prefs,'version) or prefs.version<>1 then Throw('|evt.ex.msg.oboeBookmarks|,"Unsupported bookmark version");
+    if not HasSlot(prefs,'bookmarks) or not IsArray(prefs.bookmarks) then
+      Throw('|evt.ex.msg.oboeBookmarks|,"Invalid saved bookmarks");
+  end,
+  SavedItems:func() begin
+    local result:=[];
+    for i:=0 to Length(prefs.bookmarks)-1 do begin
+      local item:=Clone(prefs.bookmarks[i]); item.savedIndex:=i; item.defaultURL:=nil; AddArraySlot(result,item);
+    end;
+    result;
+  end,
+  WikipediaHome:func(url) begin
+    local value:=urls:Lower(url);
+    if StrPos(value,"http://",0)=0 then value:=SubStr(value,7,StrLen(value)-7)
+    else if StrPos(value,"https://",0)=0 then value:=SubStr(value,8,StrLen(value)-8)
+    else return nil;
+    OboeWire:Contains(["wikipedia.org","wikipedia.org/","www.wikipedia.org","www.wikipedia.org/"],value);
+  end,
+  StarterGroup:func(item) begin
+    if self:WikipediaHome(item.url) then return "Explore";
+    foreach source in defaults do if urls:Exact(item.url,source.url) then return source.group;
+    nil;
+  end,
+  StarterItems:func(group) begin
+    local result:=[];
+    foreach source in defaults do if group=nil or StrEqual(group,source.group) then begin
+      local hidden:=nil; local previous:=source.url;
+      if StrEqual(source.title,"CBC Lite") then previous:="https://www.cbc.ca/";
+      if StrEqual(source.title,"CNN Lite") then previous:="https://www.cnn.com/";
+      if StrEqual(source.title,"NewtonTalk") then previous:="https://marc.info/?l=newtontalk";
+      if HasSlot(prefs,'hiddenDefaults) then foreach url in prefs.hiddenDefaults do if urls:Exact(url,source.url) or urls:Exact(url,previous) then hidden:=true;
+      foreach saved in prefs.bookmarks do if urls:Exact(saved.url,source.url) then hidden:=true;
+      if StrEqual(source.title,"Wikipedia") then foreach saved in prefs.bookmarks do
+        if self:WikipediaHome(saved.url) then hidden:=true;
+      if not hidden then begin local item:=Clone(source); item.savedIndex:=nil; item.defaultURL:=source.url; AddArraySlot(result,item); end;
+    end;
+    result;
+  end,
+  Items:func() begin
+    local result:=self:SavedItems();
+    foreach item in self:StarterItems(nil) do AddArraySlot(result,item);
+    result;
+  end,
+  Setting:func(name) begin
+    if HasSlot(prefs,name) then return GetVariable(prefs,name);
+    if name='diagnostics then return OboeDiagnostics:IsEinstein();
+    if name='keyboardAlways or name='backlightSaver then return nil;
+    true;
+  end,
+  SetReading:func(options) begin
+    local saved:=Clone(prefs); saved.reading:=Clone(options);
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  SetDiagnostics:func(flag) begin
+    local saved:=Clone(prefs); saved.diagnostics:=flag;
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  SaveUsage:func(totals) begin
+    local saved:=Clone(prefs); saved.usage:=Clone(totals);
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  SetPreferences:func(images,sounds,saver,keyboard,drawing,mode) begin
+    if not OboeWire:Contains(["auto","direct","helper"],mode) then Throw('|evt.ex.msg.oboeBookmarks|,"Invalid browsing mode");
+    local saved:=Clone(prefs); saved.autoImages:=images; saved.tapSounds:=sounds;
+    saved.backlightSaver:=saver; saved.keyboardAlways:=keyboard; saved.allowDrawing:=drawing; saved.browsingMode:=mode;
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  SetOptions:func(images,sounds) begin
+    local saved:=Clone(prefs); saved.autoImages:=images; saved.tapSounds:=sounds;
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  SetInputOptions:func(saver,keyboard,drawing) begin
+    local saved:=Clone(prefs); saved.backlightSaver:=saver; saved.keyboardAlways:=keyboard; saved.allowDrawing:=drawing;
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  SetMode:func(mode) begin
+    if not OboeWire:Contains(["auto","direct","helper"],mode) then Throw('|evt.ex.msg.oboeBookmarks|,"Invalid browsing mode");
+    local saved:=Clone(prefs); saved.browsingMode:=mode;
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  SetHelper:func(address) begin
+    address:=urls:HelperAddress(address); if urls:Exact(address,"http://") then address:="";
+    while StrLen(address)>0 and address[StrLen(address)-1]=$/ do address:=SubStr(address,0,StrLen(address)-1);
+    if StrLen(address)>0 then begin
+      local parts:=urls:Parse(address);
+      if not StrEqual(parts.scheme,"http") or not StrEqual(parts.path,"/") or StrLen(parts.query)>0 or StrLen(parts.fragment)>0 then
+        Throw('|evt.ex.msg.oboeBookmarks|,"Use an HTTP helper address, without a path");
+    end;
+    local saved:=Clone(prefs); saved.helperURL:=Clone(address);
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+    address;
+  end,
+  Save:func(title,url,index) self:WriteItem(title,url,index,nil),
+  WriteItem:func(title,url,index,defaultURL) begin
+    if not IsString(url) or StrLen(url)=0 then Throw('|evt.ex.msg.oboeBookmarks|,"Enter an address");
+    url:=urls:CleanInput(url); urls:Parse(url);
+    if StrLen(url)>limits.bookmark_url_chars or StrLen(title)>limits.bookmark_title_chars then
+      Throw('|evt.ex.msg.oboeBookmarks|,"Title or address is too long");
+    if index<>nil and (index<0 or index>=Length(prefs.bookmarks)) then Throw('|evt.ex.msg.oboeBookmarks|,"Invalid bookmark selection");
+    local items:=Clone(prefs.bookmarks); local found:=nil;
+    for i:=0 to Length(items)-1 do if urls:Exact(items[i].url,url) then found:=i;
+    if index=nil then index:=found;
+    if found<>nil and index<>found then Throw('|evt.ex.msg.oboeBookmarks|,"That address is already bookmarked");
+    if index=nil and Length(items)>=limits.bookmarks then Throw('|evt.ex.msg.oboeBookmarks|,"Bookmark limit reached (100)");
+    title:=urls:Trim(title);
+    if StrLen(title)=0 then title:=SubStr(url,0,Min(StrLen(url),limits.bookmark_title_chars));
+    local item:={title:Clone(title),url:Clone(url)};
+    if index=nil then AddArraySlot(items,item) else items[index]:=item;
+    local saved:=Clone(prefs); saved.bookmarks:=items;
+    if defaultURL then begin
+      local hidden:=[]; if HasSlot(prefs,'hiddenDefaults) then hidden:=Clone(prefs.hiddenDefaults);
+      if not OboeWire:Contains(hidden,defaultURL) then AddArraySlot(hidden,defaultURL);
+      saved.hiddenDefaults:=hidden;
+    end;
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  RestoreStarters:func() begin
+    local saved:=Clone(prefs); saved.hiddenDefaults:=[];
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|);
+    self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  HideDefault:func(url) begin
+    local saved:=Clone(prefs); local hidden:=[];
+    if HasSlot(prefs,'hiddenDefaults) then hidden:=Clone(prefs.hiddenDefaults);
+    if not OboeWire:Contains(hidden,url) then AddArraySlot(hidden,url);
+    saved.hiddenDefaults:=hidden; EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|);
+    self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+  Delete:func(index) begin
+    if index=nil or index<0 or index>=Length(prefs.bookmarks) then Throw('|evt.ex.msg.oboeBookmarks|,"Invalid bookmark selection");
+    local items:=[];
+    for i:=0 to Length(prefs.bookmarks)-1 do if i<>index then AddArraySlot(items,prefs.bookmarks[i]);
+    local saved:=Clone(prefs); saved.bookmarks:=items;
+    EntryReplaceXmit(prefs,saved,'|Oboe:OpenAI|); self.prefs:=GetAppPrefs('|Oboe:OpenAI|,{});
+  end,
+};

@@ -1,0 +1,197 @@
+// Session-only, store-backed document snapshots. History may request missing images only.
+OboePageCache := {
+  soup:nil,browser:nil,items:nil,layoutHits:0,
+  // Keep only detached coordinates, strings and font descriptors. The
+  // snapshot owns the plan, so replacement and eviction invalidate it.
+  LayoutCost:func() begin
+    local n:=0; foreach item in items do if item.plan then n:=n+item.plan.cost;
+    n;
+  end,
+  TrimPlans:func(needed) begin
+    local n:=self:LayoutCost();
+    foreach item in items do if item.plan and (n+needed>kOboeLimits.layout_cache_bytes or Stats()<kOboeLimits.layout_cache_headroom) then begin
+      n:=n-item.plan.cost; item.plan:=nil;
+    end;
+  end,
+  FindItem:func(entry) begin foreach item in items do if item.entry=entry then return item; nil; end,
+  Plan:func(app,top,bottom) begin
+    local cost:=128+Length(app.linkTemplates)*144;
+    foreach run in app.textRuns do if IsFrame(run) then begin
+      cost:=cost+100+Length(run.lines)*16;
+      for i:=0 to Length(run.lines)-2 by 2 do cost:=cost+StrLen(run.lines[i])*2;
+    end else if run[0] then cost:=cost+80+StrLen(run[0])*2 else cost:=cost+80;
+    foreach item in app.linkTemplates do cost:=cost+StrLen(item.text)*2+StrLen(item.href)*2;
+    OboeDiagnostics:Log("OBOE_LAYOUT_COST "&NumberStr(cost));
+    if cost>kOboeLimits.layout_cache_bytes then return nil;
+    self:TrimPlans(cost);
+    if Stats()<kOboeLimits.layout_cache_headroom then return nil;
+    local links:=[];
+    foreach item in app.linkTemplates do AddArraySlot(links,[item.text,item.viewFont,item.href,Clone(item.viewBounds)]);
+    {width:app.width,top:top,bottom:bottom,text:app.textRuns,links:links,cost:cost};
+  end,
+  Restore:func(app,plan) begin
+    app.textRuns:=plan.text;
+    foreach row in plan.links do AddArraySlot(app.linkTemplates,{_proto:OboeDocumentLink,text:row[0],viewFont:row[1],
+      viewJustify:vjLeftH+vjTopV,viewFormat:vfNone,href:row[2],browser:app,viewBounds:Clone(row[3])});
+    self.layoutHits:=layoutHits+1; plan.bottom;
+  end,
+  hits:0,misses:0,writes:0,lastReadTicks:0,lastWriteTicks:0,savedBytes:0,
+  Init:func() begin
+    self.items:=[];
+    self.hits:=0; self.misses:=0; self.writes:=0; self.lastReadTicks:=0; self.lastWriteTicks:=0; self.savedBytes:=0;
+    try begin
+      local store:=GetDefaultStore(); self.soup:=store:GetSoup("OboeCache:kcupit");
+      if soup then soup:RemoveAllEntriesXmit(nil)
+      else self.soup:=store:CreateSoupXmit("OboeCache:kcupit",[],nil);
+    end onexception |evt| do self.soup:=nil;
+  end,
+  DiscardPicture:func(item) begin
+    if item.picture then try EntryRemoveFromSoupXmit(item.picture,nil) onexception |evt| do nil;
+    item.picture:=nil; item.pixels:=0;
+  end,
+  Release:func(item) begin
+    if item.record then try EntryRemoveFromSoupXmit(item.record,nil) onexception |evt| do nil;
+    self:DiscardPicture(item);
+  end,
+  Drop:func(entry) begin
+    local kept:=[];
+    foreach item in items do if item.entry=entry then self:Release(item)
+      else AddArraySlot(kept,item);
+    self.items:=kept;
+  end,
+  Prune:func() begin
+    local old:=Clone(items);
+    foreach item in old do begin
+      local live:=nil; foreach entry in browser.entries do if entry=item.entry then live:=true;
+      if not live then self:Drop(item.entry);
+    end;
+    local bytes:=0; foreach item in items do bytes:=bytes+item.cost+item.pixels;
+    foreach item in items do if bytes>kOboeLimits.page_cache_bytes and item.picture then begin
+      bytes:=bytes-item.pixels; self:DiscardPicture(item);
+    end;
+    while (bytes>kOboeLimits.page_cache_bytes or Length(items)>kOboeLimits.page_cache_entries) and Length(items)>1 do begin bytes:=bytes-items[0].cost-items[0].pixels; self:Drop(items[0].entry); end;
+  end,
+  // AddFlushedXmit writes the entry once and returns its uncached reference.
+  WriteRecord:func(snapshot) soup:AddFlushedXmit({document:snapshot},nil),
+  // Raster eviction never removes the corresponding reading snapshot.
+  KeepPicture:func(item,raster) begin
+    if not item.record or not raster then return nil;
+    local size:=Length(raster.bitmap.data); local total:=size;
+    foreach old in items do total:=total+old.pixels;
+    local store:=GetDefaultStore();
+    foreach old in items do if old.picture and (total>131072 or store:TotalSize()-store:UsedSize()<kOboeLimits.page_cache_reserve+size) then begin
+      total:=total-old.pixels; self:DiscardPicture(old);
+    end;
+    if total<=131072 and store:TotalSize()-store:UsedSize()>=kOboeLimits.page_cache_reserve+size then begin
+      item.picture:=soup:AddFlushedXmit({raster:raster},nil);
+      if item.picture then item.pixels:=size;
+    end;
+  end,
+  Save:func(entry,doc) begin
+    if doc=nil then return nil;
+    local started:=Ticks();
+    local record:=nil;
+    try begin
+      local store:=GetDefaultStore();
+      local snapshot:=Clone(doc);
+      if HasSlot(snapshot,'inboxItem) then OboeWire:DropSlot(snapshot,'inboxItem);
+      local raster:=nil;
+      if HasSlot(doc,'raster) then begin raster:=doc.raster; snapshot.raster:=nil; end;
+      if HasSlot(snapshot,'helperImagePending) then OboeWire:DropSlot(snapshot,'helperImagePending);
+      if snapshot.selectedImage and (raster or (HasSlot(snapshot,'imageState) and StrEqual(snapshot.imageState,"loading"))) then begin
+        snapshot.imageState:="deferred"; snapshot.imageMessage:="Picture not cached."; snapshot.restorePicture:=true;
+        snapshot.selectedImage:=Clone(doc.selectedImage);
+        snapshot.selectedImage.storageRef:=snapshot.selectedImage.src;
+      end;
+      local cost:=2048; foreach block in doc.blocks do cost:=cost+StrLen(block.text)*2+192;
+      foreach link in doc.links do cost:=cost+StrLen(link.href)*2+StrLen(link.label)*2+192;
+      foreach form in doc.forms do foreach field in form.fields do cost:=cost+StrLen(field.value)*2+256;
+      local address:=doc.canonicalURL;
+      if StrPos(doc.sourceURL,"#oboe-section=",0)<>nil then address:=doc.sourceURL;
+      local next:=[]; local previous:=nil;
+      foreach item in items do if item.entry=entry then previous:=item else AddArraySlot(next,item);
+      local replacement:={plan:nil,entry:entry,record:nil,memoryDoc:nil,picture:nil,pixels:0,cost:cost,url:address,sourceURL:doc.sourceURL,reusable:OboeWire:Contains(["ok","redirected"],doc.status)};
+      AddArraySlot(next,replacement);
+      // Under store pressure prefer keeping history text over refetchable pictures.
+      if soup and store:TotalSize()-store:UsedSize()<kOboeLimits.page_cache_reserve+cost then
+        foreach old in items do if old.picture and store:TotalSize()-store:UsedSize()<kOboeLimits.page_cache_reserve+cost then self:DiscardPicture(old);
+      if soup and store:TotalSize()-store:UsedSize()>=kOboeLimits.page_cache_reserve+cost then
+        try record:=self:WriteRecord(snapshot) onexception |evt| do nil;
+      if record=nil then begin
+        // Preserve a small working set even when the default store is full or read-only.
+        local ram:=cost;
+        if cost>49152 then return nil;
+        foreach old in next do if old.memoryDoc then ram:=ram+old.cost;
+        if Stats()<kOboeLimits.heap_reserve+cost then GC();
+        if Stats()<kOboeLimits.heap_reserve+cost then return nil;
+        replacement.memoryDoc:=snapshot;
+        if ram>49152 then begin
+          local kept:=[];
+          foreach old in next do if old<>replacement and old.memoryDoc and ram>49152 then ram:=ram-old.cost else AddArraySlot(kept,old);
+          next:=kept;
+        end;
+        OboeDiagnostics:Log("OBOE_CACHE_MEMORY");
+      end;
+      replacement.record:=record; self.items:=next; record:=nil;
+      self.writes:=writes+1; self.lastWriteTicks:=Ticks()-started;
+      if previous then self:Release(previous);
+      try self:KeepPicture(replacement,raster) onexception |evt| do nil;
+      self:Prune();
+      return true;
+    end onexception |evt| do begin
+      local fault:=CurrentException(); local failure:="storage error";
+      if IsFrame(fault) and IsSymbol(fault.name) then failure:=SymbolName(fault.name);
+      if record then try EntryRemoveFromSoupXmit(record,nil) onexception |evt| do nil;
+      OboeDiagnostics:Log("OBOE_CACHE_SAVE_FAILED "&failure);
+      return nil;
+    end;
+  end,
+  Read:func(item) begin
+    local started:=Ticks(); local doc:=nil;
+    if item.memoryDoc then doc:=Clone(item.memoryDoc)
+    else begin doc:=EnsureInternal(item.record.document); EntryUndoChanges(item.record); end;
+    if item.picture then try begin
+      doc.raster:=EnsureInternal(item.picture.raster); EntryUndoChanges(item.picture);
+      doc.imageState:="ready"; doc.imageMessage:=""; doc.restorePicture:=nil;
+    end onexception |evt| do doc.raster:=nil;
+    // Evict least recently used pages first, even on a history traversal.
+    local recent:=[];
+    foreach old in items do if old<>item then AddArraySlot(recent,old);
+    AddArraySlot(recent,item); self.items:=recent;
+    self.hits:=hits+1; self.lastReadTicks:=Ticks()-started;
+    local bytes:=item.cost; if HasSlot(doc,'receivedBytes) then bytes:=doc.receivedBytes;
+    self.savedBytes:=savedBytes+bytes; doc;
+  end,
+  FindURL:func(url) begin
+    self.reusePlan:=nil;
+    // Entries move to the end on read. Prefer the most recent matching snapshot.
+    for i:=Length(items)-1 to 0 by -1 do begin
+      local item:=items[i];
+      if OboeURL:Exact(item.url,url) or OboeURL:Exact(item.sourceURL,url) then begin
+        // Keep errors in history, but do not turn a fresh visit into a cached error.
+        if not item.reusable then break;
+        try begin
+          local result:=self:Read(item);
+          self.reusePlan:=item.plan; self.reuseScroll:=item.entry.scroll;
+          return result;
+        end onexception |evt| do break;
+      end;
+    end;
+    self.misses:=misses+1;
+    return nil;
+  end,
+  Load:func(entry) begin
+    foreach item in items do if item.entry=entry then begin
+      try begin
+        // Adopt the resident graph, then detach the store cache without writing it.
+        return self:Read(item);
+      end onexception |evt| do break;
+    end;
+    self.misses:=misses+1;
+    return nil;
+  end,
+  Close:func() begin
+    if soup then try soup:RemoveAllEntriesXmit(nil) onexception |evt| do nil;
+    self.items:=[];
+  end,
+};

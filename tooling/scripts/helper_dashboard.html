@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oboe helper</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5ef;color:#1d342e;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1080px;padding:0 28px 48px;margin:auto}
+header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:30px 0 23px}
+h1,h2,p{margin:0}
+h1,h2{font:normal 36px Georgia,serif;letter-spacing:-1px}
+h2{font-size:27px;margin-bottom:14px}
+small,footer,#last,p{color:#52645e;font-size:14px}
+#connection{border-radius:22px;padding:7px 15px;background:#f6d9bb;font-size:14px}
+.online #connection{background:#dcebd9}
+#connection:before{content:"";display:inline-block;border-radius:50%;width:9px;height:9px;background:#a85722;margin-right:9px}
+.online #connection:before{background:#337345}
+section,details{background:#fffefa;border:1px solid #dadfd4;border-radius:18px;padding:26px 30px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) 31%;align-items:center;background:#e4ebde;padding:0 32px}
+label,.eyebrow{font-size:12px;letter-spacing:1.6px;text-transform:uppercase;font-weight:700;color:#446357}
+#address{font:clamp(17px,3vw,34px) Georgia,serif;overflow-wrap:anywhere;letter-spacing:-.5px}
+.addressRow{display:flex;align-items:center;gap:16px;margin:7px 0 18px;flex-wrap:wrap}
+button,a{cursor:pointer;font:600 14px system-ui;color:#265c49}
+button{border:1px solid #aac1b4;background:#fffefa;border-radius:9px;padding:10px 16px}
+#copy{background:#234d3e;color:white;border-color:#234d3e}
+button:hover{filter:brightness(.92)}
+button:disabled{opacity:.65;cursor:default}
+.device{position:relative;aspect-ratio:1}.device img{width:100%;display:block}.backlight{position:absolute;inset:0;clip-path:polygon(36% 24%,70% 31%,59% 76%,23% 67%);background:#5fe56c;mix-blend-mode:multiply;opacity:0;transition:opacity .25s}.seen .backlight{opacity:.62}@media(prefers-reduced-motion:reduce){.backlight{transition:none}}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+.grid section{min-width:0}
+.row{padding:10px 0;border-top:1px solid #e5e7de;font-size:14px}
+.stats{display:flex;gap:10%;margin:20px 0}
+.stats b{display:block;font:32px Georgia,serif}
+#last{margin-bottom:12px}
+#newtonState{font-weight:600}
+summary{cursor:pointer;font-weight:600}
+details{padding:18px 28px}
+details p{margin:14px 0}
+footer{padding-top:20px}
+#other{overflow-wrap:anywhere;margin-top:10px}
+@media(max-width:870px){.hero{padding:25px}.grid{grid-template-columns:auto}.device{align-self:center}}
+@media(max-width:600px){main{padding:0 14px 24px}header{padding:16px 0}h1{font-size:28px}.hero{display:flex;flex-direction:column-reverse;align-items:start;padding:16px 20px 22px}.device{width:140px}#address{font-size:21px}section,details{padding:20px}.stats{justify-content:space-between;gap:0}}
+</style>
+<main>
+<header><h1>Oboe Helper</h1><span id="connection" role="status">Connecting…</span></header>
+<section class="hero">
+<div><div class="eyebrow">Newton helper address</div>
+<div class="addressRow"><span id="address">Checking…</span><button id="copy" disabled>Copy</button></div>
+<p>On your Newton, open <b>Oboe → Preferences</b>. Enter this address in the <b>Helper</b> field and select <b>Auto</b>. Open an HTTPS page to confirm contact below.</p>
+<p id="other"></p></div>
+<div class="device" id="device"><img src="/assets/newton-2100.png" alt="Newton MessagePad 2100"><span class="backlight"></span></div>
+</section>
+<div class="grid">
+<section><h2>Newton activity</h2>
+<div id="newtonState">Waiting for a Newton</div><div id="last"></div>
+<div class="stats"><div><b id="pages">–</b><small>Pages</small></div><div><b id="images">–</b><small>Images</small></div><div><b id="previews">–</b><small>Previews</small></div></div>
+<p id="failures"></p><p id="imageErrors"></p><p id="traffic"></p></section>
+<section><h2>Helper features</h2>
+<div class="row">Pages &amp; images <b id="reader">–</b></div>
+<div class="row">Browser previews <b id="previewState">–</b></div>
+<div class="row">Newton app <b id="version">–</b></div>
+<div class="row"><span id="channel">Updates</span> <button id="check">Check for updates</button></div>
+<p id="release" role="status"></p>
+<div id="publicFeed" hidden>
+<label><input id="daily" type="checkbox"> Check daily</label>
+<p id="when"></p>
+<button hidden id="stage">Download verified helper</button>
+<p id="folder" role="status" style="overflow-wrap:anywhere"></p>
+</div>
+</section></div>
+<details><summary>Connection help &amp; diagnostics</summary>
+<p><b>No contact?</b> Keep both devices on the same trusted LAN. Choose the address on the Newton’s network, avoiding VPN adapters. Check the port and allow incoming TCP on your private network. Guest Wi-Fi can isolate devices. Direct HTTP pages may bypass the helper entirely.</p>
+<p><b>Some pages fail?</b> Try another site. Sign-in, interactive apps and sites that block automated access may be unavailable. On Windows, choose Enable previews from the Oboe tray icon to download Chromium. In the source edition, follow the preview instructions in the README.</p>
+<p><b>Updates</b> come from the configured channel. Approve helper upgrades on this PC. Use Check for Updates on the Newton to request it. A missing version can mean the Newton has only used an older client or run tests.</p>
+<p><b>Stopping</b> Close the helper with Quit Oboe Helper in the Windows tray or Ctrl+C in a source terminal. Closing this page leaves it running.</p>
+<button id="clear">Clear browsing caches</button> <span id="cleared" role="status"></span>
+<p>Removes temporary sections, images, previews and recent device records. Close Oboe to clear its session separately.</p>
+<a href="/api/diagnostics" download="Oboe-diagnostics.json">Download diagnostics</a>
+<p>Includes helper version, feature status, counts, timing and byte totals. Excludes addresses, URLs and page content.</p>
+</details>
+<footer><span>Use a trusted LAN. The Newton connection is unencrypted.</span><span id="build"></span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id), set=(id,value)=>el(id).textContent=value
+async function get(path){
+  const response=await fetch('/api/'+path,{cache:'no-store',signal:AbortSignal.timeout(20000)})
+  if(!response.ok) throw Error()
+  return response.json()
+}
+el('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(el('address').textContent);set('copy','Copied')}
+  catch{const selection=getSelection();selection.selectAllChildren(el('address'));set('copy','Copy manually')}
+  setTimeout(()=>set('copy','Copy'),2200)
+}
+async function change(path,body){
+  const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const data=await r.json()
+  if(!r.ok)throw Error(data.error)
+  return data
+}
+function showFeed(r){
+  if(!r.channel||r.channel==='private')return
+  set('channel','GitHub / '+r.channel)
+  el('publicFeed').hidden=false
+  el('daily').checked=r.daily
+  set('when',r.last?'Last attempt '+new Date(r.last*1000).toLocaleString():'No check this session')
+  el('stage').hidden=!r.upgrade
+  el('stage').dataset.tag=r.tag||''
+  if(r.tray!==undefined)el('stage').dataset.tray=String(r.tray)
+  el('stage').dataset.version=r.helper||''
+  if(r.upgrade)set('stage',(el('stage').dataset.tray==='true'?'Update and restart helper ':'Download helper ')+r.helper+' ('+Math.ceil(r.helperBytes/1048576)+' MiB)')
+  set('release',r.version?'Oboe '+r.version+' / '+Math.ceil(r.bytes/1024)+' KiB. '+r.notes+(r.status==='helper'?' Upgrade the helper first.':''):
+    r.status==='unchecked'?'Ready to check.':'Could not verify a current release. Try again later.')
+}
+get('feed').then(showFeed).catch(()=>{})
+el('daily').onchange=async e=>{
+  try{showFeed(await change('daily',{enabled:e.target.checked}))}
+  catch{e.target.checked=!e.target.checked;set('when','Could not save this setting.')}
+}
+el('stage').onclick=async e=>{
+  const b=e.currentTarget
+  b.disabled=true
+  set('folder','Verifying helper...')
+  try{const r=await change('stage',{tag:b.dataset.tag,restart:b.dataset.tray==='true'})
+    if(r.restarting){
+      set('folder','Restarting and checking the new helper...')
+      for(let i=0;i<45;i++){
+        await new Promise(resolve=>setTimeout(resolve,1000))
+        try{
+          const response=await fetch('/health',{cache:'no-store',signal:AbortSignal.timeout(1000)})
+          if((await response.json()).version===b.dataset.version){
+            set('folder','Helper updated. Check for updates on your Newton.')
+            b.hidden=true
+            el('check').click()
+            return
+          }
+        }catch{}
+      }
+      set('folder','Could not confirm the update. Check the tray and previous helper folder.')
+      return
+    }
+    set('folder','Verified. Quit this helper and launch the new copy in '+r.folder+'. Keep the previous folder for recovery.')}
+  catch(err){set('folder',err.message)}
+  finally{b.disabled=false}
+}
+el('clear').onclick=async()=>{
+  try{await change('clear',{});set('cleared','Temporary browsing data cleared.')}
+  catch(e){set('cleared',e.message)}
+}
+el('check').onclick=async()=>{
+  el('check').disabled=true
+  set('release','Checking release...')
+  try{const r=await get('release')
+    if(r.channel)showFeed(r)
+    else set('release',r.version?r.version+' / '+Math.ceil(r.bytes/1024)+' KiB locally available':r.status==='unconfigured'?'No release folder configured.':'Package unavailable or incompatible.')
+  }catch{set('release','Could not check for updates.')}
+  finally{el('check').disabled=false}
+}
+function age(s){return s<60?s+'s':s<3600?Math.floor(s/60)+' min':Math.floor(s/3600)+' h'}
+async function refresh(){
+  try{
+    const s=await get('status'), addresses=s.helperAddresses, n=s.newtonClients.sort((a,b)=>a.secondsAgo-b.secondsAgo)[0]
+    const seen=!!n&&n.secondsAgo<=s.newtonRecentSeconds
+    document.body.classList.add('online')
+    set('address',addresses[0]||'No LAN address')
+    set('other',addresses.length>1?'Other addresses · '+addresses.slice(1).join(' · '):addresses.length?'':'Connect to your LAN and check the helper bind address.')
+    el('copy').disabled=!addresses.length
+    set('build','Helper '+s.version+' · Up '+age(s.uptimeSeconds))
+    set('newtonState',seen?'Recently seen':n?'Not seen recently':'Waiting for a Newton')
+    set('last',n?n.address+' · '+age(n.secondsAgo)+' ago':'No contact since startup')
+    el('device').classList.toggle('seen',seen)
+    set('version',n?.version||'Not reported')
+    set('reader','HTTP + HTTPS')
+    set('previewState',s.preview.available?'Capture ready':'Off')
+    const c=s.counts
+    set('pages',c.fetch.ok);set('images',c.image.ok);set('previews',c.preview.ok)
+    set('failures',Object.entries(c).filter(([,v])=>v.failed).map(([k,v])=>v.failed+' '+(k==='fetch'?'page':k)+' request'+(v.failed===1?'':'s')+' failed').join(' · ')||'No failed requests')
+    const reasons=Object.entries(s.imageFailures||{}).map(([key,value])=>key+' '+value)
+    set('imageErrors',reasons.length?'Image errors - '+reasons.join(' - '):'')
+    set('traffic',Math.round(s.returnedBytes/1024)+' KiB sent · '+s.activeRequests+' active requests')
+    set('connection','Running')
+  }catch{
+    document.body.classList.remove('online')
+    el('device').classList.remove('seen')
+    el('copy').disabled=true
+    set('address','Helper offline');set('other','');set('newtonState','Contact unavailable')
+    for(const id of ['reader','previewState','version','pages','images','previews'])set(id,'–')
+    for(const id of ['build','last','traffic','failures','imageErrors','release'])set(id,'')
+    set('connection','Disconnected')
+  }finally{setTimeout(refresh,3000)}
+}
+refresh()
+</script></html>

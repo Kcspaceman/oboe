@@ -1,0 +1,59 @@
+// Reuse the OS transport's Inbox handling, as Fetch URL/Courier do.
+// Downloaded packages are received files; installation is a separate user action.
+OboePackages := {
+  FreeBytes:func(store) store:TotalSize()-store:UsedSize(),
+  SpaceMessage:func(bytes,free) begin
+    local need:=bytes+kOboeLimits.page_cache_reserve;
+    if free>=need then return nil;
+    "Need "&NumberStr((need+1023) div 1024)&" KiB free on the default store including reserve. "&NumberStr(free div 1024)&" KiB available. Free "&NumberStr((need-free+1023) div 1024)&" KiB or more. Check In Box for old packages.";
+  end,
+  Prepare:func(bytes,app) begin
+    local store:=GetDefaultStore(); local need:=bytes+kOboeLimits.page_cache_reserve;
+    GC();
+    if app and self:FreeBytes(store)<need then begin
+      local cache:=app.controller.cache; local f:=app.figures;
+      if f then begin
+        foreach item in f.records do try EntryRemoveFromSoupXmit(item.record,nil) onexception |evt| do nil;
+        f.records:=[];
+      end;
+      foreach item in cache.items do if self:FreeBytes(store)<need then cache:DiscardPicture(item);
+      while Length(cache.items)>0 and self:FreeBytes(store)<need do cache:Drop(cache.items[0].entry);
+      GC();
+    end;
+    self:SpaceMessage(bytes,self:FreeBytes(store));
+  end,
+  Validate:func(data) begin
+    if Length(data)<52 or Length(data)>kOboeLimits.package_download_bytes then OboeWire:Fail("Package exceeds download limits");
+    local magic:=""; for i:=0 to 7 do magic:=magic&Chr(ExtractByte(data,i));
+    if not OboeURL:Exact(magic,"package0") and not OboeURL:Exact(magic,"package1") then OboeWire:Fail("Not a Newton package");
+    if ExtractLong(data,28)<>Length(data) then OboeWire:Fail("Truncated Newton package");
+    local directory:=ExtractLong(data,44); local parts:=ExtractLong(data,48);
+    if parts<1 or parts>1024 or directory<52+parts*32 or directory>Length(data) then OboeWire:Fail("Invalid package directory");
+    true;
+  end,
+  ValidateUpdate:func(data,expected) begin
+    self:Validate(data);
+    if Length(data)<>expected then OboeWire:Fail("Update package size changed");
+    local base:=52+32*ExtractLong(data,48);
+    local offset:=base+256*ExtractByte(data,24)+ExtractByte(data,25);
+    local bytes:=256*ExtractByte(data,26)+ExtractByte(data,27);
+    local name:="Oboe:kcupit:Browser";
+    if bytes<>2*(StrLen(name)+1) or offset+bytes>ExtractLong(data,44) then OboeWire:Fail("Unexpected update package identity");
+    for i:=0 to StrLen(name)-1 do
+      if ExtractByte(data,offset+2*i)<>0 or ExtractByte(data,offset+2*i+1)<>Ord(name[i]) then
+        OboeWire:Fail("Unexpected update package identity");
+    if ExtractByte(data,offset+bytes-2)<>0 or ExtractByte(data,offset+bytes-1)<>0 then
+      OboeWire:Fail("Invalid update package name");
+    true;
+  end,
+  Save:func(data,url) begin
+    self:Validate(data);
+    local transport:={_proto:@8193};
+    local name:=OboeWire:Split(OboeWire:Split(url,"?")[0],"/"); name:=name[Length(name)-1];
+    if StrLen(name)=0 then name:="Downloaded package.pkg";
+    local item:=transport:NewFromItem({title:name,body:{class:'|application/x-newton-compatible-pkg|,data:data},destAppSymbol:'|ICVC:40hz|});
+    local received:=transport:ItemCompleted(item,'received,nil);
+    OboeDiagnostics:Log("OBOE_PACKAGE_SAVED "&NumberStr(Length(data)));
+    received;
+  end,
+};

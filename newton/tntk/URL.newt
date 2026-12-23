@@ -1,0 +1,122 @@
+// Shared HTTP(S) URL resolution for documents and redirects. No networking.
+OboeURL := {
+  Fail:func(message) OboeWire:Fail(message),
+  Exact:func(left,right) begin
+    if StrLen(left)<>StrLen(right) then return nil;
+    for i:=0 to StrLen(left)-1 do if left[i]<>right[i] then return nil;
+    true;
+  end,
+  Lower:func(value) begin
+    local result:=Clone("");
+    for i:=0 to StrLen(value)-1 do begin
+      local code:=Ord(value[i]); if code>=65 and code<=90 then code:=code+32;
+      result:=result&Chr(code);
+    end;
+    result;
+  end,
+  Trim:func(value) begin
+    local first:=0; local last:=StrLen(value);
+    while first<last and Ord(value[first])<=32 do first:=first+1;
+    while last>first and Ord(value[last-1])<=32 do last:=last-1;
+    SubStr(value,first,last-first);
+  end,
+  CleanInput:func(value) begin
+    local result:=Clone("");
+    for i:=0 to StrLen(value)-1 do begin
+      local n:=Ord(value[i]);
+      if n>32 and n<>160 and n<>5760 and not (n>=8192 and n<=8203) and n<>8232 and n<>8233 and n<>8239 and n<>8287 and n<>12288 then result:=result&SubStr(value,i,1);
+    end;
+    result;
+  end,
+  AddSuffix:func(value,suffix) begin
+    value:=self:CleanInput(value); if StrPos(value,"://",0)=nil then value:="http://"&value;
+    if self:Exact(value,"http://") or self:Exact(value,"https://") then return value;
+    local parts:=self:Parse(value); local host:=parts.authority; local port:="";
+    local colon:=StrPos(host,":",0); if colon<>nil then begin port:=SubStr(host,colon,StrLen(host)-colon); host:=SubStr(host,0,colon); end;
+    foreach old in [".com",".net",".edu",".org"] do if StrLen(host)>StrLen(old) and self:Exact(SubStr(self:Lower(host),StrLen(host)-StrLen(old),StrLen(old)),old) then host:=SubStr(host,0,StrLen(host)-StrLen(old));
+    parts.scheme&"://"&host&suffix&port&parts.path&parts.query&parts.fragment;
+  end,
+  HelperAddress:func(value) begin
+    value:=self:CleanInput(value);
+    if StrPos(self:Lower(value),"http://",0)<>0 then begin
+      if StrPos(self:Lower(value),"https://",0)=0 then value:=SubStr(value,8,StrLen(value)-8);
+      value:="http://"&value;
+    end;
+    value;
+  end,
+  IsLocal:func(value) begin
+    if StrPos(value,"http://fixtures.local/",0)=0 then return true;
+    local parts:=self:Parse(value); local host:=self:Lower(parts.authority); local port:=StrPos(host,":",0);
+    if port<>nil then host:=SubStr(host,0,port);
+    if StrEqual(host,"localhost") or StrPos(host,".",0)=nil then return true;
+    foreach suffix in [".local",".lan"] do if StrLen(host)>StrLen(suffix) and self:Exact(SubStr(host,StrLen(host)-StrLen(suffix),StrLen(suffix)),suffix) then return true;
+    if StrPos(host,"10.",0)=0 or StrPos(host,"127.",0)=0 or StrPos(host,"192.168.",0)=0 or StrPos(host,"169.254.",0)=0 then return true;
+    if StrPos(host,"172.",0)=0 then begin
+      local octets:=OboeWire:Split(host,".");
+      if Length(octets)=4 then begin
+        local digits:=StrLen(octets[1])>0; for i:=0 to StrLen(octets[1])-1 do if Ord(octets[1][i])<48 or Ord(octets[1][i])>57 then digits:=nil;
+        if digits then begin local n:=OboeWire:Integer(octets[1]); if n>=16 and n<=31 then return true; end;
+      end;
+    end;
+    nil;
+  end,
+  Parse:func(value) begin
+    local colon:=StrPos(value,"://",0);
+    if colon=nil then self:Fail("An HTTP(S) URL is required");
+    local scheme:=self:Lower(SubStr(value,0,colon));
+    if not StrEqual(scheme,"http") and not StrEqual(scheme,"https") then self:Fail("Unsupported URL scheme");
+    for i:=0 to StrLen(value)-1 do if Ord(value[i])<=32 then self:Fail("Whitespace in URL");
+    local start:=colon+3; local stop:=StrLen(value);
+    foreach separator in ["/","?","#"] do begin
+      local at:=StrPos(value,separator,start); if at<>nil and at<stop then stop:=at;
+    end;
+    local authority:=SubStr(value,start,stop-start);
+    if StrLen(authority)=0 or StrPos(authority,"@",0)<>nil then self:Fail("Invalid HTTP host");
+    local rest:=SubStr(value,stop,StrLen(value)-stop); local fragment:=""; local query:="";
+    local at:=StrPos(rest,"#",0);
+    if at<>nil then begin fragment:=SubStr(rest,at,StrLen(rest)-at); rest:=SubStr(rest,0,at); end;
+    at:=StrPos(rest,"?",0);
+    if at<>nil then begin query:=SubStr(rest,at,StrLen(rest)-at); rest:=SubStr(rest,0,at); end;
+    if StrLen(rest)=0 then rest:="/";
+    {scheme:scheme,authority:authority,origin:SubStr(value,0,stop),path:rest,query:query,fragment:fragment};
+  end,
+  Path:func(value) begin
+    local parts:=OboeWire:Split(value,"/"); local kept:=[];
+    foreach part in parts do begin
+      if StrEqual(part,"..") then begin if Length(kept)>0 then SetLength(kept,Length(kept)-1); end
+      else if StrLen(part)>0 and not StrEqual(part,".") then AddArraySlot(kept,part);
+    end;
+    local result:=Clone(""); foreach part in kept do result:=result&"/"&part;
+    local last:=parts[Length(parts)-1];
+    if StrLen(result)=0 then result:="/"
+    else if StrLen(last)=0 or StrEqual(last,".") or StrEqual(last,"..") then result:=result&"/";
+    result;
+  end,
+  Resolve:func(baseURL,reference) self:ResolveParsed(baseURL,reference,nil),
+  ResolveParsed:func(baseURL,reference,parsed) begin
+    reference:=self:Trim(reference);
+    if StrLen(reference)=0 then return baseURL;
+    // Preserve schemes such as mailto: for document links; acquisition validates.
+    local colon:=StrPos(reference,":",0); local boundary:=StrLen(reference);
+    foreach separator in ["/","?","#"] do begin
+      local at:=StrPos(reference,separator,0); if at<>nil and at<boundary then boundary:=at;
+    end;
+    if colon<>nil and colon<boundary then return reference;
+    local base:=parsed; if base=nil then base:=self:Parse(baseURL);
+    if StrPos(reference,"//",0)=0 then return base.scheme&":"&reference;
+    local rest:=reference; local fragment:=Clone(""); local query:=Clone("");
+    local at:=StrPos(rest,"#",0);
+    if at<>nil then begin fragment:=SubStr(rest,at,StrLen(rest)-at); rest:=SubStr(rest,0,at); end;
+    at:=StrPos(rest,"?",0);
+    if at<>nil then begin query:=SubStr(rest,at,StrLen(rest)-at); rest:=SubStr(rest,0,at); end;
+    if StrLen(rest)=0 then begin
+      if at=nil then query:=base.query;
+      return base.origin&base.path&query&fragment;
+    end;
+    if rest[0]<>$/ then begin
+      local last:=0; for i:=0 to StrLen(base.path)-1 do if base.path[i]=$/ then last:=i;
+      rest:=SubStr(base.path,0,last+1)&rest;
+    end;
+    base.origin&self:Path(rest)&query&fragment;
+  end,
+};

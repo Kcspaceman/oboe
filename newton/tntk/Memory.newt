@@ -1,0 +1,44 @@
+// Working-set estimates are deliberately separate from the OS heap measurement.
+OboeMemory := {
+  Snapshot:func() begin
+    try begin
+      // OS 2.1 ROM API, verified against the MP2100 baseline. The nil argument
+      // requests all heaps; integer arguments are not heap selectors.
+      local fn:=GetGlobalFn(Intern("GetHeapStats")); local stats:=call fn with (nil);
+      if IsFrame(stats) and IsInteger(stats.framesHeapSize) and stats.framesHeapSize>0 then
+        return {total:stats.framesHeapSize,free:stats.framesFreeSize,used:Max(0,stats.framesHeapSize-stats.framesFreeSize),systemFree:stats.systemFreeSize};
+    end onexception |evt| do nil;
+    nil;
+  end,
+  Budget:func() begin
+    local free:=Stats();
+    Max(kOboeLimits.helper_text_min,Min(kOboeLimits.helper_text_max,(free-kOboeLimits.heap_reserve) div 8));
+  end,
+  KiB:func(bytes) NumberStr((Max(0,bytes)+1023) div 1024)&" KiB",
+  Describe:func(app) begin
+    local doc:=app.controller.document; local text:=0; local structures:=0; local images:=0; local layout:=0; local ink:=0; local cached:=0; local buffers:=0;
+    if doc then begin
+      foreach b in doc.blocks do text:=text+StrLen(b.text)*2;
+      structures:=Length(doc.blocks)*128+Length(doc.links)*192;
+      foreach f in doc.forms do foreach v in f.fields do structures:=structures+256+StrLen(v.value)*2;
+      if HasSlot(doc,'raster) and doc.raster then images:=Length(doc.raster.bitmap.data);
+    end;
+    if app.textRuns then foreach run in app.textRuns do begin
+      if IsFrame(run) then begin layout:=layout+128+Length(run.lines)*4; for i:=0 to Length(run.lines)-2 by 2 do layout:=layout+StrLen(run.lines[i])*2; end
+      else if run[0] then layout:=layout+64+StrLen(run[0])*2 else layout:=layout+64;
+    end;
+    if app.figures then foreach v in app.figures.views do if v.bitmap then images:=images+Length(v.bitmap.data);
+    if app.ink then foreach e in app.ink.cache do ink:=ink+e.ink.cost;
+    foreach item in app.controller.cache.items do if item.record then cached:=cached+item.cost+item.pixels;
+    local active:=app.controller.transport.active;
+    if active and not active.done then begin
+      if active.body and not active.bodyOnStore then buffers:=Length(active.body);
+      buffers:=buffers+kOboeLimits.memory_receive_bytes;
+    end;
+    local data:=text+structures+images+layout+ink+buffers+Length(app.reader.stepChildren)*192;
+    "Oboe data (est.): "&self:KiB(data)&"\r"&
+      "  Text and layout: "&self:KiB(text+layout)&"\r  Document controls: "&self:KiB(structures)&
+      "\r  Page image: "&self:KiB(images)&"\r  Sketches: "&self:KiB(ink)&"\r  Network buffers: "&self:KiB(buffers)&
+      "\r\rFlash cache (est.): "&self:KiB(cached)&"\rCached pages: "&NumberStr(Length(app.controller.cache.items))&"\rLayout cache: "&self:KiB(app.controller.cache:LayoutCost());
+  end,
+};

@@ -1,0 +1,30 @@
+// Private asynchronous channel; never changes the user's system volume.
+// Apple platform definitions bind protoSoundChannel to magic pointer 431.
+OboeSound := {
+  channel:nil,serial:0,frames:kOboeWelcomeSounds,
+  Stop:func() begin
+    OboeTimers:Cancel(self,'soundTimer);
+    local previous:=channel; self.channel:=nil; self.serial:=serial+1;
+    if previous then begin
+      try previous:Stop() onexception |evt| do nil;
+      try previous:Close() onexception |evt| do nil;
+    end;
+  end,
+  Finish:func(token) begin if token=serial then self:Stop(); end,
+  PlayWelcome:func() begin
+    self:Stop(); local token:=serial;
+    try begin
+      self.channel:={_proto:@431}; channel:Open();
+      for i:=0 to Length(frames)-1 do begin
+        local frame:=Clone(frames[i]);
+        // Native sound buffers must not retain a callback into an unloaded package.
+        channel:Schedule(frame);
+      end;
+      channel:Start(true);
+      OboeTimers:Arm(self,'soundTimer,'Finish,[token],2600);
+      OboeDiagnostics:Log("OBOE_WELCOME_STARTED");
+    end onexception |evt| do begin
+      self:Stop(); OboeDiagnostics:Log("OBOE_WELCOME_UNAVAILABLE");
+    end;
+  end,
+};

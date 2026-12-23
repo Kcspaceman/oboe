@@ -1,0 +1,231 @@
+// Controlled, transient measurements. Never send results or change history.
+OboeBenchSlip := {
+  _proto:protoFloatNGo,owner:nil,title:"Oboe tests",
+  viewBounds:{left:3,top:40,right:291,bottom:300},
+  ViewSetupFormScript:func() begin
+    local top:=Max(0,Min(40,GetAppParams().appAreaHeight-260));
+    self.viewBounds:=SetBounds(3,top,291,top+260);
+  end,
+  ViewQuitScript:func() begin
+    if owner.slip=self then begin owner.slip:=nil; owner:Stop(); end;
+  end,
+  stepChildren:[
+    {_proto:protoStaticText,viewFont:ROM_fontSystem12Bold,text:"",viewBounds:{left:8,top:10,right:283,bottom:30},
+      ViewSetupFormScript:func() self:Parent().heading:=self},
+    {_proto:protoStaticText,viewFont:ROM_fontSystem10,text:"",viewJustify:vjLeftH+vjTopV,viewBounds:{left:8,top:31,right:280,bottom:107},
+      ViewSetupFormScript:func() self:Parent().summary:=self},
+    {viewClass:clView,viewFlags:vVisible,viewBounds:{left:8,top:107,right:280,bottom:207},
+      ViewSetupFormScript:func() self:Parent().grid:=self,
+      ViewDrawScript:func() begin
+        local b:=self:Parent().owner; local edges:=[0,66,110,159,209,273];
+        for i:=0 to Length(b.rows)-1 do begin
+          local row:=b.rows[i];
+          for j:=0 to 4 do TextBox(row[j],{font:ROM_fontSystem10,justification:'left},SetBounds(edges[j],i*14,edges[j+1],i*14+15));
+        end;
+      end},
+    {_proto:protoStaticText,text:"",viewFont:ROM_fontSystem10,viewBounds:{left:8,top:206,right:284,bottom:222},
+      ViewSetupFormScript:func() self:Parent().message:=self},
+    {_proto:protoTextButton,text:"Stop",viewFont:ROM_fontSystem10,viewBounds:{left:8,top:225,right:105,bottom:247},
+      ViewSetupFormScript:func() self:Parent().action:=self,
+      ButtonClickScript:func() begin local b:=self:Parent().owner; if b.busy then b:Stop() else b:Start(); end},
+  ],
+};
+OboeBenchmark := {
+  browser:nil,slip:nil,driver:nil,busy:nil,serial:0,rows:nil,origin:nil,idx:0,
+  reverseLarge:nil,reuseBreakdown:"",wireTime:0,cacheTime:0,decodeTime:0,drawTime:0,recovered:0,
+  labels:["Fixed16","Chunk16","EOF16","Fixed32","Fixed64","Reuse16"],
+  sizes:[16385,16385,16385,32768,65536,16385],
+  initial:0,low:0,held:0,passes:0,parseTime:0,layoutTime:0,started:0,headersAt:nil,readyAt:nil,payload:nil,
+  Open:func() begin
+    if slip then return nil;
+    self.rows:=[]; self.slip:=BuildContext(OboeBenchSlip); slip.owner:=self; slip:Open();
+    local device:="Newton"; if OboeDiagnostics:IsEinstein() then device:="Einstein";
+    SetValue(slip.heading,'text,"Oboe "&kOboeRelease.version&"  /  "&device);
+    self:Start();
+  end,
+  Close:func() begin if slip then slip:Close(); end,
+  Stop:func() begin
+    OboeTimers:Cancel(self,'benchTimer);
+    self.serial:=serial+1; self.busy:=nil; self.payload:=nil;
+    if driver then driver:Cancel();
+    if slip then self:Finish("Stopped");
+  end,
+  Sample:func() self.low:=Min(low,Stats()),
+  Ms:func(n) NumberStr(n*1000 div 60),
+  LastLine:func() begin
+    if StrLen(reuseBreakdown)>0 then return reuseBreakdown;
+    "Load "&NumberStr(held div 1024)&" KiB   After local "&NumberStr(recovered div 1024)&" free";
+  end,
+  Report:func() begin
+    GC();
+    SetValue(slip.summary,'text,"Heap KiB free   Start "&NumberStr(initial div 1024)&"   Low "&NumberStr(low div 1024)&"   Now "&NumberStr(Stats() div 1024)&
+      "\rHTML "&self:Ms(parseTime)&"   Wire "&self:Ms(wireTime)&"   x"&NumberStr(passes)&
+      "\rLayout "&self:Ms(layoutTime)&"   Restore x5 "&self:Ms(cacheTime)&
+      "\rImage "&self:Ms(decodeTime)&"   Draw "&self:Ms(drawTime)&" ms   Local "&NumberStr(recovered div 1024)&" KiB"&
+      "\r"&self:LastLine());
+    slip.grid:Dirty();
+  end,
+  Finish:func(note) begin
+    self.busy:=nil; self:Report(); SetValue(slip.message,'text,note); SetValue(slip.action,'text,"Run again");
+    OboeDiagnostics:Log("OBOE_BENCH_RESULT "&note);
+    OboeDiagnostics:Log("OBOE_BENCH_END");
+  end,
+  Start:func() begin
+    local t:=browser.controller.transport;
+    self.serial:=serial+1; self.busy:=true; self.idx:=0;
+    self.reverseLarge:=not reverseLarge;
+    if reverseLarge then begin
+      self.sizes:=[16385,16385,16385,32768,65536,16385];
+      self.labels:=["Fixed16","Chunk16","EOF16","Fixed32","Fixed64","Reuse16"];
+    end else begin
+      self.sizes:=[16385,16385,16385,65536,32768,16385];
+      self.labels:=["Fixed16","Chunk16","EOF16","Fixed64","Fixed32","Reuse16"];
+    end;
+    self.reuseBreakdown:=""; self.wireTime:=0; self.cacheTime:=0; self.decodeTime:=0; self.drawTime:=0; self.recovered:=0;
+    self.passes:=0; self.parseTime:=0; self.layoutTime:=0; self.held:=0;
+    self.rows:=[["Framing","Setup","Body","Close","Total"]];
+    GC(); self.initial:=Stats(); self.low:=initial;
+    if driver or (t.active and not t.active.done) then return self:Finish("Busy. Try after the transfer.");
+    self.origin:=Clone(t.helperURL);
+    while StrLen(origin)>0 and origin[StrLen(origin)-1]=$/ do self.origin:=SubStr(origin,0,StrLen(origin)-1);
+    SetValue(slip.action,'text,"Stop"); SetValue(slip.message,'text,"Testing parser and layout...");
+    self:Report(); OboeTimers:Arm(self,'benchTimer,'Pass,[serial],150);
+  end,
+  Exercise:func() begin
+    local pressure:=nil;
+    if held>0 then pressure:=MakeBinary(held,'binary);
+    local html:=""; local reducer:={_proto:OboeHTML};
+    for i:=1 to 32 do html:=html&"<p><a href='/article/"&NumberStr(i)&"'>Reading on a Newton</a> on the web</p>";
+    local mock:={width:320,pinnedMenuID:nil,textRuns:[],linkTemplates:[]};
+    local tick:=Ticks(); local doc:=reducer:Decode(html,"http://example.org/");
+    self.parseTime:=parseTime+Ticks()-tick; GC(); self:Sample();
+    tick:=Ticks(); local y:=0;
+    foreach block in doc.blocks do y:=OboeLayout:Render(mock,block,doc.links,y);
+    self.layoutTime:=layoutTime+Ticks()-tick; GC(); self:Sample();
+    if Length(doc.links)<>32 or Length(mock.linkTemplates)<>32 or y<=0 then return nil;
+    // Use a separate cache. No live history, store writes or views.
+    local cache:={_proto:OboePageCache,items:[]};
+    local plan:=cache:Plan(mock,0,y);
+    if plan=nil then return nil;
+    local restored:={width:320,textRuns:[],linkTemplates:[]};
+    local height;
+    tick:=Ticks();
+    for n:=1 to 5 do begin
+      restored.textRuns:=[]; restored.linkTemplates:=[];
+      height:=cache:Restore(restored,plan);
+    end;
+    self.cacheTime:=cacheTime+Ticks()-tick;
+    if height<>y or Length(restored.linkTemplates)<>32 or
+      not StrEqual(restored.linkTemplates[31].href,doc.links[31].href) then return nil;
+    true;
+  end,
+  WireTest:func() begin
+    local lines:=["OBOE-DOC\t2\nTITLE\tTest\nURL\thttp://example.org/\nCANON\thttp://example.org/\nSTATUS\tok\nFETCH\thelper\n"];
+    for i:=1 to 32 do begin
+      local id:=NumberStr(i);
+      AddArraySlot(lines,"BLOCK\tb"&id&"\tparagraph\tbody\tReading on a Newton on the web\nLINK\tl"&id&"\tb"&id&"\t0\t19\tReading on a Newton\thttp://example.org/article/"&id&"\tpage\n");
+    end;
+    AddArraySlot(lines,"END\n"); local source:=Stringer(lines);
+    local tick:=Ticks(); local doc:=OboeWire:Decode(source);
+    self.wireTime:=wireTime+Ticks()-tick;
+    Length(doc.links)=32 and Length(doc.blocks)=32 and StrEqual(doc.links[31].href,"http://example.org/article/32");
+  end,
+  ImageTest:func() begin
+    // Wikipedia-sized, odd width. Exercise row padding as well as drawing.
+    local data:=MakeBinary(31690,'binary); local header:=[79,66,73,50,1,5,0,240,0,132];
+    for i:=0 to 9 do StuffByte(data,i,header[i]);
+    for i:=0 to 239 do begin
+      local offset:=10+i*132;
+      StuffByte(data,offset,i); StuffByte(data,offset+130,160);
+    end;
+    local tick:=Ticks(); local raster:=OboeRaster:Decode(data,292,240);
+    self.decodeTime:=decodeTime+Ticks()-tick;
+    local dest:=OboeRaster:Allocate(261,240,nil);
+    tick:=Ticks();
+    for i:=1 to 8 do DrawIntoBitmap(raster.bitmap,nil,dest.bitmap);
+    self.drawTime:=drawTime+Ticks()-tick;
+    for i:=0 to 239 do begin
+      if OboeRaster:Pixel(raster,0,i)<>i div 16 or OboeRaster:Pixel(dest,1,i)<>i mod 16 or
+        OboeRaster:Pixel(dest,260,i)<>10 then return nil;
+    end;
+    true;
+  end,
+  Pass:func(id) begin
+    if id<>serial or not busy then return nil;
+    GC();
+    if Stats()<kOboeLimits.layout_cache_headroom+32768 then return self:Finish("Low heap. Tests paused for safety.");
+    self.held:=Min(passes*32768,Max(0,Stats()-kOboeLimits.layout_cache_headroom-32768));
+    try begin
+      if not self:Exercise() then return self:Finish("Layout or reserve check failed");
+      GC(); if not self:WireTest() then return self:Finish("Wire mismatch");
+      GC(); if Stats()<kOboeLimits.heap_reserve+110000 then return self:Finish("Low heap. Image test skipped.");
+      if not self:ImageTest() then return self:Finish("Image mismatch");
+    end onexception |evt| do begin self:Finish("Local test failed"); return nil; end;
+    self.passes:=passes+1; GC(); self.recovered:=Stats(); self:Report();
+    if passes<3 then OboeTimers:Arm(self,'benchTimer,'Pass,[id],150)
+    else if StrLen(origin)=0 then self:Finish("Local OK. Set helper for HTTP tests.")
+    else OboeTimers:Arm(self,'benchTimer,'Next,[id],250);
+  end,
+  Next:func(id) begin
+    if id<>serial or not busy then return nil;
+    local t:=browser.controller.transport;
+    if t.active and not t.active.done then return self:Finish("Network busy");
+    GC(); if Stats()<kOboeLimits.heap_reserve+65536 then return self:Finish("Low heap. HTTP skipped.");
+    if Stats()<kOboeLimits.heap_reserve+sizes[idx]*2+32768 then return self:Finish("Low heap. Large transfer skipped.");
+    local path:=["fixed","chunked","close","32","64","fixed"][idx];
+    if idx=3 or idx=4 then path:=NumberStr(sizes[idx] div 1024);
+    SetValue(slip.message,'text,"Testing HTTP "&path&"...");
+    self.driver:={_proto:t.driverPrototype,fixedTarget:true,limits:Clone(t.driverPrototype.limits)};
+    driver.pair:=idx=5; driver.connectSeconds:=kOboeLimits.connect_seconds;
+    t.active:=driver; self.headersAt:=nil; self.readyAt:=nil; self.started:=Ticks();
+    driver:Get(origin&"/bench/"&path,id,self,sizes[idx]);
+  end,
+  HTTPProgress:func(message,received,expected,id) begin
+    if id<>serial then return nil;
+    if headersAt=nil and StrEqual(message,"Receiving") then self.headersAt:=Ticks();
+  end,
+  HTTPReady:func(response,id,completed) begin
+    if id=serial then begin
+      if idx=5 and completed.canFollow and not completed.reused then begin
+        if not self:Valid(response.body) then return nil;
+        completed.followPath:="/bench/fixed"; self.headersAt:=nil; self.started:=Ticks();
+      end else begin
+        self.readyAt:=Ticks(); self.payload:=response.body;
+        if completed.reused and completed.firstHeaderTick and headersAt then begin
+          self.reuseBreakdown:="Reuse: queue "&self:Ms(completed.sentTick-started)&"  first "&self:Ms(completed.firstHeaderTick-completed.sentTick)&"  hdr "&self:Ms(headersAt-completed.firstHeaderTick);
+        end;
+      end;
+    end;
+    return true;
+  end,
+  Valid:func(data) begin
+    if data=nil or Length(data)<>sizes[idx] then return nil;
+    for i:=0 to Length(data)-1 do if ExtractByte(data,i)<>(i mod 256) then return nil;
+    true;
+  end,
+  HTTPComplete:func(response,id) begin
+    local stopTick:=Ticks(); local t:=browser.controller.transport;
+    local reused:=driver.reused;
+    if t.active=driver then t.active:=nil;
+    self.driver:=nil; t:SchedulePending();
+    if id<>serial or not busy then return nil;
+    local data:=payload; self.payload:=nil;
+    if response.error or response.status<>200 then return self:Finish("HTTP failed. Check helper 0.9.11+");
+    if idx=5 and not reused then return self:Finish("Reuse unavailable. Check helper.");
+    if data=nil then return self:Finish("Missing bytes");
+    if Length(data)<>sizes[idx] then return self:Finish("Wrong byte count");
+    if headersAt=nil then return self:Finish("Missing header time");
+    if readyAt=nil then return self:Finish("Missing ready time");
+    if not self:Valid(data) then return self:Finish("Byte mismatch");
+    local label:=labels[idx];
+    AddArraySlot(rows,[label,self:Ms(headersAt-started),self:Ms(readyAt-headersAt),self:Ms(stopTick-readyAt),self:Ms(stopTick-started)]);
+    OboeDiagnostics:Log("OBOE_BENCH_OK "&label);
+    self.idx:=idx+1; slip.grid:Dirty();
+    SetValue(slip.message,'text,"Checking results...");
+    OboeTimers:Arm(self,'benchTimer,'Advance,[id],600);
+  end,
+  Advance:func(id) begin
+    if id<>serial or not busy then return nil;
+    if idx=6 then self:Finish("Passed. All 180,229 bytes verified.") else self:Next(id);
+  end,
+};

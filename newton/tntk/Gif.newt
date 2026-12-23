@@ -1,0 +1,152 @@
+// GIF87a/89a first-frame decoder. LZW dictionary and one source row are bounded;
+// only the viewport-sized grayscale bitmap is retained. No full-size RGB buffer.
+OboeGIF := {
+  raster:OboeRaster, limits:kOboeLimits, bytes:nil, at:0, endTime:0,
+  Fail:func(message) Throw('|evt.ex.msg.oboeImage|,message),
+  Byte:func() begin
+    if at>=Length(bytes) then self:Fail("Truncated GIF");
+    local value:=ExtractByte(bytes,at); self.at:=at+1; value;
+  end,
+  Word:func() begin local lo:=self:Byte(); lo+256*self:Byte(); end,
+  Skip:func(count) begin
+    if count<0 or at+count>Length(bytes) then self:Fail("Truncated GIF block");
+    self.at:=at+count;
+  end,
+  Blocks:func() begin
+    local count:=self:Byte();
+    while count<>0 do begin self:Skip(count); count:=self:Byte(); end;
+  end,
+  ReadPalette:func(flags) begin
+    // Use Newton OS globals. NEWT0's << syntax emits its private shiftLeft alias.
+    local count:=|<<|(1,BAnd(flags,7)+1); local table:=Array(count,0);
+    for i:=0 to count-1 do begin
+      local r:=self:Byte(); local g:=self:Byte(); local b:=self:Byte();
+      local grey:=(19595*r+38470*g+7471*b+32768) div 65536;
+      table[i]:=Min(15,(255-grey+8) div 17);
+    end;
+    table;
+  end,
+  Code:func() begin
+    while bitCount<codeSize do begin
+      if subRemaining=0 then begin
+        self.subRemaining:=self:Byte();
+        if subRemaining=0 then self:Fail("GIF has no end code");
+      end;
+      self.bitBuffer:=bitBuffer+|<<|(self:Byte(),bitCount);
+      self.bitCount:=bitCount+8; self.subRemaining:=subRemaining-1;
+    end;
+    local code:=BAnd(bitBuffer,|<<|(1,codeSize)-1);
+    self.bitBuffer:=|>>|(bitBuffer,codeSize); self.bitCount:=bitCount-codeSize;
+    code;
+  end,
+  RenderRow:func() begin
+      if TimeInSeconds()>endTime then self:Fail("Image decoding deadline exceeded");
+      local sy:=frameTop+rowY; local dy:=(2*sy+1)*result.height div (2*screenH);
+      if dy<result.height and (2*dy+1)*screenH div (2*result.height)=sy then begin
+        for dx:=0 to result.width-1 do begin
+          local sx:=(2*dx+1)*screenW div (2*result.width)-frameLeft;
+          if sx>=0 and sx<frameW then begin
+            local index:=ExtractByte(row,sx);
+            if index<>transparent then raster:Put(result,dx,dy,palette[index]);
+          end;
+        end;
+      end;
+      if interlaced then begin
+        self.rowY:=rowY+steps[pass];
+        while rowY>=frameH and pass<3 do begin self.pass:=pass+1; self.rowY:=starts[pass]; end;
+      end else self.rowY:=rowY+1;
+  end,
+  EmitStack:func(stack,count) begin
+    if produced+count>frameW*frameH then self:Fail("Too many GIF pixels");
+    self.produced:=produced+count;
+    local col:=column; local output:=row; local colors:=Length(palette); local rowWidth:=frameW;
+    while count>0 do begin
+      count:=count-1; local value:=ExtractByte(stack,count);
+      if value>=colors then self:Fail("Invalid GIF color index");
+      StuffByte(output,col,value); col:=col+1;
+      if col=rowWidth then begin col:=0; self:RenderRow(); end;
+    end;
+    self.column:=col;
+  end,
+  Pixels:func() begin
+    local minimum:=self:Byte();
+    if minimum<2 or minimum>8 then self:Fail("Invalid GIF code size");
+    local clear:=|<<|(1,minimum); local stop:=clear+1; local next:=clear+2;
+    self.codeSize:=minimum+1; self.bitBuffer:=0; self.bitCount:=0; self.subRemaining:=0;
+    local prefixes:=Array(4096,0); local suffixes:=MakeBinary(4096,'binary); local stack:=MakeBinary(4096,'binary);
+    local old:=nil; local first:=0; local codeCount:=0;
+    self.produced:=0; self.column:=0; self.rowY:=0; self.pass:=0;
+    self.row:=MakeBinary(frameW,'binary); self.steps:=[8,8,4,2]; self.starts:=[0,4,2,1];
+    local code:=self:Code();
+    while code<>stop do begin
+      codeCount:=codeCount+1;
+      if codeCount mod 512=0 and TimeInSeconds()>endTime then self:Fail("Image decoding deadline exceeded");
+      if code=clear then begin next:=clear+2; self.codeSize:=minimum+1; old:=nil; end
+      else begin
+        local input:=code; local count:=0;
+        if code=next and old<>nil then begin StuffByte(stack,count,first); count:=count+1; code:=old; end
+        else if code>=next then self:Fail("Invalid GIF dictionary code");
+        while code>=clear do begin
+          if code<clear+2 or code>=next or count>=4095 then self:Fail("Invalid GIF dictionary chain");
+          StuffByte(stack,count,ExtractByte(suffixes,code)); count:=count+1; code:=prefixes[code];
+        end;
+        first:=code; StuffByte(stack,count,first); count:=count+1;
+        self:EmitStack(stack,count);
+        if old<>nil and next<4096 then begin
+          prefixes[next]:=old; StuffByte(suffixes,next,first); next:=next+1;
+          if next=|<<|(1,codeSize) and codeSize<12 then self.codeSize:=codeSize+1;
+        end;
+        old:=input;
+      end;
+      code:=self:Code();
+    end;
+    if produced<>frameW*frameH then self:Fail("Incomplete GIF pixels");
+    self:Skip(subRemaining); self:Blocks(); self.row:=nil;
+  end,
+  Decode:func(data,mw,mh) begin
+    self.bytes:=data; self.at:=0; self.endTime:=TimeInSeconds()+limits.request_seconds;
+    if Length(bytes)<14 or Length(bytes)>limits.image_bytes then self:Fail("Image exceeds byte limit or is incomplete");
+    if self:Byte()<>71 or self:Byte()<>73 or self:Byte()<>70 or self:Byte()<>56 then self:Fail("Direct images require GIF");
+    local version:=self:Byte();
+    if (version<>55 and version<>57) or self:Byte()<>97 then self:Fail("Unsupported GIF version");
+    self.screenW:=self:Word(); self.screenH:=self:Word();
+    local size:=raster:Size(screenW,screenH,mw,mh);
+    local flags:=self:Byte(); local background:=self:Byte(); self:Byte();
+    local globalTable:=nil; if BAnd(flags,128)<>0 then globalTable:=self:ReadPalette(flags);
+    self.transparent:=nil; self.result:=nil;
+    local marker:=self:Byte();
+    while marker<>59 do begin
+      if TimeInSeconds()>endTime then self:Fail("Image decoding deadline exceeded");
+      if marker=33 then begin
+        local label:=self:Byte();
+        if label=249 then begin
+          if self:Byte()<>4 then self:Fail("Malformed GIF control block");
+          local control:=self:Byte(); self:Word(); local index:=self:Byte();
+          self.transparent:=nil; if BAnd(control,1)<>0 then self.transparent:=index;
+          if self:Byte()<>0 then self:Fail("Malformed GIF control terminator");
+        end else if label=1 then self:Fail("GIF text graphics are unsupported")
+        else self:Blocks();
+      end else if marker=44 then begin
+        self.frameLeft:=self:Word(); self.frameTop:=self:Word(); self.frameW:=self:Word(); self.frameH:=self:Word();
+        if frameW<1 or frameH<1 or frameLeft+frameW>screenW or frameTop+frameH>screenH then self:Fail("Invalid GIF frame bounds");
+        flags:=self:Byte(); self.palette:=globalTable;
+        if BAnd(flags,128)<>0 then self.palette:=self:ReadPalette(flags);
+        if palette=nil then self:Fail("GIF has no color table");
+        if result=nil then begin
+          self.result:=raster:New(size[0],size[1]); self.interlaced:=BAnd(flags,64)<>0;
+          // Transparent frames composite on the white reading area. Otherwise
+          // the logical screen outside the first frame uses the global background.
+          if transparent=nil and globalTable and background<Length(globalTable) then begin
+            local value:=globalTable[background]*17;
+            for i:=result.offset to Length(result.bitmap.data)-1 do StuffByte(result.bitmap.data,i,value);
+          end;
+          self:Pixels();
+        end else begin self:Byte(); self:Blocks(); end;
+        self.transparent:=nil;
+      end else self:Fail("Unknown GIF block");
+      marker:=self:Byte();
+    end;
+    if result=nil then self:Fail("GIF has no image frame");
+    self.bytes:=nil; self.palette:=nil; result;
+  end,
+};

@@ -1,0 +1,534 @@
+// Byte acquisition only. No document, navigation or view dependencies.
+// NHttpLib's input specs inherit its FSM through _parent, so callback slots
+// deliberately use inherited variable lookup rather than self.slot lookup.
+OboeHTTP := {
+  limits:kOboeLimits, urls:OboeURL, client:nil, sink:nil, requestID:0, done:nil, deadlineSerial:0,abortRequested:nil,
+  url:nil, sourceURL:nil, body:nil, expected:nil, error:nil,
+  httpStatus:0, headers:nil, contentType:nil, redirects:0, nextURL:nil, redirectURL:nil, attempt:0,
+  binaryBody:nil,headerSeconds:0,documentRequest:nil,metadataOnly:nil,storeBody:nil,bodyOnStore:nil,allowPartial:nil,partial:nil,progressBytes:0,connectSeconds:nil,
+  Progress:func(message) begin OboeDiagnostics:Log("OBOE_HTTP_PROGRESS "&message&" "&NumberStr(received)); if sink then sink:?HTTPProgress(message,received,expected,requestID); end,
+  sentTick:nil,firstHeaderTick:nil,pair:nil,followPath:nil,canFollow:nil,reused:nil,ready:nil,chunked:nil,chunkState:"size",chunkLine:"",chunkRemaining:0,chunkDone:nil,fixedTarget:nil,requiredLength:nil,
+  byteLimit:65536, untilClose:nil, received:0, autoByteLimit:nil, needsApproval:nil,
+  Fail:func(message) Throw('|evt.ex.msg.oboeHTTP|,message),
+  ParseURL:func(value) begin
+    if StrLen(value)<8 or not StrEqual(urls:Lower(SubStr(value,0,7)),"http://") then self:Fail("Direct transport requires an HTTP URL");
+    local authorityEnd:=StrLen(value);
+    foreach delimiter in ["/","?","#"] do begin
+      local at:=StrPos(value,delimiter,7); if at<>nil and at<authorityEnd then authorityEnd:=at;
+    end;
+    local host:=SubStr(value,7,authorityEnd-7); local port:=80;
+    if StrLen(host)=0 or StrPos(host,"@",0)<>nil then self:Fail("Invalid HTTP host");
+    local colon:=StrPos(host,":",0);
+    if colon<>nil then begin
+      local number:=SubStr(host,colon+1,StrLen(host)-colon-1);
+      port:=0;
+      if StrLen(number)=0 then self:Fail("Invalid HTTP port");
+      for i:=0 to StrLen(number)-1 do begin
+        local n:=Ord(number[i])-48;
+        if n<0 or n>9 then self:Fail("Invalid HTTP port");
+        port:=port*10+n; if port>65535 then self:Fail("Invalid HTTP port");
+      end;
+      if port=0 then self:Fail("Invalid HTTP port");
+      host:=SubStr(host,0,colon);
+    end;
+    local path:=SubStr(value,authorityEnd,StrLen(value)-authorityEnd);
+    if StrLen(path)=0 or path[0]<>$/ then path:="/"&path;
+    local fragment:=StrPos(path,"#",0); if fragment<>nil then path:=SubStr(path,0,fragment);
+    {host:host,port:port,path:path,origin:SubStr(value,0,authorityEnd)};
+  end,
+  Resolve:func(baseURL,location) begin
+    if StrLen(location)=0 then self:Fail("Redirect has no location");
+    urls:Resolve(baseURL,location);
+  end,
+  Get:func(address,id,receiver,maximum) begin
+    self.sourceURL:=address; self.requestID:=id; self.sink:=receiver;
+    self.done:=nil; self.abortRequested:=nil; self.redirects:=0; self.byteLimit:=maximum;
+    self:ArmDeadline(limits.request_seconds);
+    // NHttpLib's own multi-URL implementation yields 500 ms between requests
+    // so NIE can finish releasing the previous link before a new bind.
+    OboeTimers:Arm(self,'startTimer,'Start,[address],500);
+  end,
+  Start:func(address) begin
+    if done or abortRequested then return nil;
+    self.attempt:=attempt+1;
+    self.url:=address; self.body:=MakeBinary(0,'binary); self.expected:=nil;
+    self.error:=nil; self.nextURL:=nil; self.redirectURL:=nil; self.httpStatus:=0;
+    self.ready:=nil; self.chunked:=nil; self.chunkState:="size"; self.chunkLine:=Clone(""); self.chunkRemaining:=0; self.chunkDone:=nil;
+    self.untilClose:=nil; self.binaryBody:=nil; self.headerSeconds:=0; self.received:=0; self.bodyOnStore:=nil; self.metadataOnly:=nil;
+    self.needsApproval:=nil; self.partial:=nil; self.progressBytes:=0; self:Progress("Connecting");
+    try begin
+      local parts:=self:ParseURL(address);
+      self.canFollow:=nil;
+      if StrPos(parts.path,"\r",0)<>nil or StrPos(parts.path,"\n",0)<>nil then self:Fail("Invalid request path");
+      for j:=0 to StrLen(parts.host)-1 do if Ord(parts.host[j])<=32 then self:Fail("Invalid request host");
+      self.client:={
+        _proto:@8192, owner:self, connectionID:attempt, closing:nil, fOpenConnectionSlip:nil,
+        fStoreCookies:nil, fSendCookies:nil,
+        fSendHost:nil,fExtraHeaders:["User-Agent: Mozilla/5.0 (Newton OS 2.1) Oboe/3","Accept: text/html, application/xhtml+xml, text/plain;q=0.9, image/gif, */*;q=0.1","Accept-Encoding: identity"],
+        MOpenStatusView:func() nil, MCloseStatusView:func() nil,
+        MDisplayStatus:func(summary,detail) begin if IsString(summary) then owner:Progress(summary); end,
+        MDisconnect:func() begin
+          // Cancel triggers the input completion callback, which also requests
+          // disconnect. Starting that native operation twice can reboot NIE.
+          if closing or fStatus='unbinding or fStatus='releasing or fStatus='cleaning then return nil;
+          closing:=true;
+          // Close-delimited bodies have no final byte callback. Present them
+          // at the library's end-of-input signal, keeping NIE cleanup intact.
+          if owner.untilClose and not owner.chunked and not owner.abortRequested and not owner.error and
+             not owner.ready and owner.received>0 and owner.httpStatus=200 then owner:BodyReady();
+          owner.client:OboeNativeDisconnect();
+        end,
+        // Preserve NHttpLib's exact address option and callback specification.
+        // Intercept only Connect's request timeout, then restore the endpoint
+        // before any asynchronous completion can use it.
+        Mconnect:func(results,dnsCode) begin
+          if owner.abortRequested then return nil;
+          owner.connectTick:=Ticks(); local endpoint:=fEndPoint;
+          if results and Length(results)>0 then self.fEndPoint:={endpoint:endpoint,client:self,
+            Connect:func(options,spec) begin
+              local seconds:=client.owner.limits.request_seconds;
+              if client.owner.connectSeconds then seconds:=Min(seconds,client.owner.connectSeconds);
+              spec.reqTimeout:=seconds*1000;
+              client.fEndPoint:=endpoint; endpoint:Connect(options,spec);
+            end};
+          try self:OboeNativeConnect(results,dnsCode)
+          onexception |evt| do begin self.fEndPoint:=endpoint; Throw(CurrentException().name,CurrentException().data); end;
+          self.fEndPoint:=endpoint;
+        end,
+        // NHttpLib 3.5 emits HTTP/1.0 in separate synchronous writes.
+        // Preserve its header parser and input spec. Send one complete GET,
+        // advertising chunk support without promising connection reuse.
+        MSend:func() begin
+          owner.connectedTick:=Ticks(); local ep:=fEndPoint;
+          local hostName:=fRemoteHostName;
+          if fRemotePort<>80 then hostName:=hostName&":"&NumberStr(fRemotePort);
+          local mode:="close";
+          if owner.pair and not owner.reused then mode:="keep-alive";
+          local proxy:={endpoint:ep,buffer:"",first:true,hostName:hostName,mode:mode,
+            SetInputSpec:func(spec) endpoint:SetInputSpec(spec),
+            Output:func(data,options,spec) begin
+              if first then begin
+                self.first:=nil;
+                local n:=StrLen(data);
+                if n<10 or not StrEqual(SubStr(data,n-10,8),"HTTP/1.0") then Throw('|evt.ex.msg.oboeHTTP|,"Unexpected request line");
+                data:=SubStr(data,0,n-10)&"HTTP/1.1\r\nHost: "&hostName&"\r\nConnection: "&mode&"\r\n";
+              end;
+              // NHttpLib's final write is two CRLFs after a header
+              // that already ends with CRLF. Keep exactly one blank line.
+              if StrEqual(data,"\r\n\r\n") then data:="\r\n";
+              self.buffer:=buffer&data;
+            end};
+          self.fEndPoint:=proxy;
+          try begin
+            self:OboeNativeSend();
+            self.fEndPoint:=ep;
+            owner.firstHeaderTick:=nil; owner.sentTick:=Ticks();
+            ep:Output(proxy.buffer,nil,nil);
+          end onexception |evt| do begin
+            self.fEndPoint:=ep; owner.error:="HTTP send failed";
+            AddDeferredSend(owner.client,'MDisconnect,nil);
+          end;
+        end,
+        MGetAddress:func() begin
+          // A link grab has no cancellable endpoint until its bind completes.
+          if owner.abortRequested then return self:MUnbind();
+          owner.lookupTick:=Ticks(); inherited:MGetAddress();
+        end,
+        MParseHeader:func(data) begin
+          if owner.abortRequested then return nil;
+          if owner.firstHeaderTick=nil then owner.firstHeaderTick:=Ticks();
+          local complete:=inherited:MParseHeader(data);
+          if not complete then return nil;
+          owner.httpStatus:=fHTTPResult; owner.headers:=fHeaders;
+          owner.contentType:=fContentType;
+          foreach header in fHeaders do if StrEqual(header.name,"Content-Type") then owner.contentType:=header.value;
+          if fHTTPResult>=300 then begin
+            try begin
+              if fHTTPResult>=300 and fHTTPResult<400 and not owner.fixedTarget then begin
+                owner.redirects:=owner.redirects+1;
+                if owner.redirects>owner.limits.redirects then owner:Fail("Too many redirects");
+                owner.nextURL:=owner:Resolve(owner.url,fLocation);
+                if StrEqual(owner.urls:Parse(owner.nextURL).scheme,"https") then begin
+                  owner.redirectURL:=owner.nextURL; owner.nextURL:=nil;
+                end else owner:ParseURL(owner.nextURL);
+              end else owner.error:="HTTP "&NumberStr(fHTTPResult);
+            end onexception |evt| do begin
+              owner.error:="Invalid or unsupported redirect"; owner.nextURL:=nil;
+            end;
+            fEndPoint:SetInputSpec(nil);
+            AddDeferredSend(owner.client,'MDisconnect,nil);
+            return nil;
+          end;
+          true;
+        end,
+        MHeadersComplete:func() begin
+          owner.headersTick:=Ticks(); owner.expected:=fContentLength; owner.headerSeconds:=TimeInSeconds(); owner:Progress("Receiving");
+          local hasLength:=nil;
+          foreach header in fHeaders do if StrEqual(header.name,"Content-Length") then hasLength:=true;
+          foreach header in fHeaders do if StrEqual(header.name,"Transfer-Encoding") and not StrEqual(header.value,"identity") then begin
+            if StrEqual(owner.urls:Lower(header.value),"chunked") then begin owner.chunked:=true; hasLength:=nil; end
+            else begin owner.error:="Unsupported HTTP transfer encoding"; return nil; end;
+          end;
+          // Opening an image URL needs only its headers here. Image loading has
+          // its own budget and may be delegated before any original bytes arrive.
+          if owner.documentRequest and IsString(owner.contentType) and StrPos(owner.urls:Lower(owner.contentType),"image/",0)=0 then begin owner.metadataOnly:=true; return nil; end;
+          if owner.documentRequest then begin
+            local mime:=owner.urls:Lower(owner.contentType); local path:=owner.urls:Lower(owner.urls:Parse(owner.url).path);
+            path:=OboeWire:Split(path,"?")[0];
+            if StrPos(mime,"application/x-newton",0)=0 or (StrLen(path)>=4 and StrEqual(SubStr(path,StrLen(path)-4,4),".pkg")) then begin
+              owner.storeBody:=true; owner.byteLimit:=owner.limits.package_download_bytes; owner.allowPartial:=nil;
+            end;
+          end;
+          if owner.storeBody then begin
+            if not hasLength or not IsInteger(fContentLength) or fContentLength<52 or fContentLength>owner.byteLimit then begin owner.error:="Package needs a valid bounded Content-Length"; return nil; end;
+            if owner.requiredLength and fContentLength<>owner.requiredLength then begin owner.error:="Package size differs from offer"; return nil; end;
+            local store:=GetDefaultStore();
+            try begin
+              owner.error:=owner.sink:?PackageSpace(fContentLength);
+              if not owner.error then owner.error:=OboePackages:SpaceMessage(fContentLength,OboePackages:FreeBytes(store));
+              if owner.error then return nil;
+              owner.body:=store:NewVBO('binary,fContentLength); owner.bodyOnStore:=true;
+            fBodyInputSpecs[0].spec.form:='binary;
+            fBodyInputSpecs[0].spec.target:={data:MakeBinary(Min(owner.limits.package_receive_bytes,fContentLength),'binary)};
+            end onexception |evt| do begin
+              owner.error:="Cannot reserve download space. Close other apps and check storage."; return nil;
+            end;
+            owner:ArmDeadline(owner.limits.package_request_seconds);
+            if owner.sink then owner.sink:?PackageStarted(owner.requestID);
+          end;
+          if owner.pair and not owner.reused and hasLength then foreach header in fHeaders do
+            if StrEqual(header.name,"X-Oboe-Pair") and StrEqual(header.value,"1") then owner.canFollow:=true;
+          if not hasLength then begin
+            owner.untilClose:=true; owner.expected:=nil; owner.fastEnd:=0;
+            if not owner.chunked and not owner.autoByteLimit then begin
+              local reserve:=Min(4096,owner.byteLimit);
+              if Stats()>owner.limits.heap_reserve+reserve then begin
+                SetLength(owner.body,reserve); owner.fastEnd:=reserve-1;
+              end;
+            end;
+            // NIE drops an incomplete termination buffer when the peer closes.
+            // Deliver each byte for this framing, without repeatedly rearming.
+            fBodyInputSpecs[0].spec.termination.byteCount:=1; return true;
+          end;
+          if not IsInteger(fContentLength) or fContentLength<0 then begin owner.error:="Invalid Content-Length"; return nil; end;
+          if fContentLength>owner.byteLimit then
+            if owner.allowPartial then begin
+              // Keep a complete receive slab per step. Reserve room for UTF-16,
+              // tokenization and layout, and never raise the document ceiling.
+              local slab:=owner.limits.memory_receive_bytes;
+              local slabs:=Max(1,(Stats()-owner.limits.heap_reserve) div (slab*6));
+              owner.byteLimit:=Min(owner.byteLimit,Max(owner.limits.direct_page_prefix_bytes,slab*slabs));
+              owner.partial:=true;
+            end
+            else begin owner.error:="Response exceeds byte limit"; return nil; end;
+          if owner.autoByteLimit and fContentLength>owner.autoByteLimit then begin
+            owner.needsApproval:=true; owner.error:="Image needs permission"; return nil;
+          end;
+          if fContentLength=0 then return nil;
+          if not owner.bodyOnStore then begin
+            // Allocate once if the length fits comfortably alongside the receive slab.
+            local capacity:=Min(fContentLength,owner.byteLimit);
+            if Stats()>capacity+owner.limits.memory_receive_bytes+owner.limits.heap_reserve then SetLength(owner.body,capacity);
+            owner.binaryBody:=true; fBodyInputSpecs[0].spec.form:='binary;
+            fBodyInputSpecs[0].spec.target:={data:MakeBinary(Min(owner.limits.memory_receive_bytes,fContentLength),'binary)};
+          end;
+          local blockSize:=owner.limits.memory_receive_bytes; if owner.bodyOnStore then blockSize:=owner.limits.package_receive_bytes;
+          fBodyInputSpecs[0].spec.termination.byteCount:=Min(blockSize,fContentLength);
+          true;
+        end,
+        fBodyInputSpecs:[{contentTypes:["*"],spec:{
+          async:true,reqTimeout:kOboeLimits.request_seconds*1000,form:'bytes,
+          termination:{byteCount:512},
+          InputScript:func(ep,data,terminator,options) begin
+            if owner.abortRequested then return nil;
+            if owner.done then begin ep:SetInputSpec(nil); return nil; end;
+            // EOF input is necessarily byte-at-a-time on NIE. Keep the
+            // common case short, using the full path at every progress,
+            // growth, consent and size boundary.
+            if owner.untilClose and not owner.chunked then begin
+              local stream:=owner; local pos:=stream.received;
+              if pos<stream.fastEnd and Length(data)=1 then begin
+                StuffByte(stream.body,pos,data[0]); stream.received:=pos+1;
+                fBytesRead:=fBytesRead+1; return nil;
+              end;
+            end;
+            if owner.chunked then begin
+              // ArmChunk bounds payload callbacks to one chunk. Only framing
+              // bytes require the parser. Never copy a second payload array.
+              try begin
+                if StrEqual(owner.chunkState,"data") then begin
+                  if Length(data)>owner.chunkRemaining then owner:Fail("Unexpected chunk boundary");
+                  owner.chunkRemaining:=owner.chunkRemaining-Length(data);
+                  if owner.chunkRemaining=0 then owner.chunkState:="dataCR";
+                end else begin
+                  if Length(data)<>1 then owner:Fail("Invalid chunk framing");
+                  owner:ChunkByte(data[0]); data:=[];
+                end;
+              end onexception |evt| do begin owner.error:="Malformed chunked HTTP response"; ep:SetInputSpec(nil); AddDeferredSend(owner.client,'MDisconnect,nil); return nil; end;
+              if Length(data)=0 then begin
+                if owner.chunkDone then begin ep:SetInputSpec(nil); owner:BodyReady(); AddDeferredSend(owner.client,'MDisconnect,nil); end
+                else if StrEqual(owner.chunkState,"data") then owner:ArmChunk(ep,self);
+                return nil;
+              end;
+            end;
+            local offset:=owner.received; local count:=Length(data);
+            // A binary target keeps its capacity on a short/forced input callback.
+            // Count actual received bytes, never unfilled target storage.
+            if owner.bodyOnStore or owner.binaryBody then begin
+              if not IsFrame(terminator) or not IsInteger(terminator.byteCount) or terminator.byteCount<1 or terminator.byteCount>count then begin
+                owner.error:="Truncated HTTP response"; ep:SetInputSpec(nil);
+                AddDeferredSend(owner.client,'MDisconnect,nil); return nil;
+              end;
+              count:=terminator.byteCount;
+            end;
+            if owner.allowPartial and offset+count>owner.byteLimit then begin count:=owner.byteLimit-offset; owner.partial:=true; end;
+            if offset+count>owner.byteLimit then begin
+              owner.error:="Response exceeds byte limit"; ep:SetInputSpec(nil);
+              AddDeferredSend(owner.client,'MDisconnect,nil); return nil;
+            end;
+            if owner.autoByteLimit and offset+count>owner.autoByteLimit then begin
+              owner.needsApproval:=true; owner.error:="Image needs permission";
+              ep:SetInputSpec(nil); AddDeferredSend(owner.client,'MDisconnect,nil); return nil;
+            end;
+            if Length(owner.body)<offset+count then SetLength(owner.body,Min(owner.byteLimit,Max(offset+count,Length(owner.body)+2048)));
+            if owner.bodyOnStore then begin
+              try begin BinaryMunger(owner.body,offset,count,data,0,count); ClearVBOCache(owner.body); end
+              onexception |evt| do begin
+                owner.error:="Cannot write package to the default store. Check free space.";
+                ep:SetInputSpec(nil); AddDeferredSend(owner.client,'MDisconnect,nil); return nil;
+              end;
+            end else if owner.binaryBody then BinaryMunger(owner.body,offset,count,data,0,count)
+            else for i:=0 to count-1 do StuffByte(owner.body,offset+i,data[i]);
+            owner.received:=offset+count;
+            fBytesRead:=fBytesRead+count;
+            if owner.received-owner.progressBytes>=4096 then begin owner.progressBytes:=owner.received; owner:Progress("Receiving"); end;
+            if owner.allowPartial and owner.received>=owner.byteLimit and owner.partial then begin
+              owner.partial:=true; ep:SetInputSpec(nil); owner:BodyReady(); AddDeferredSend(owner.client,'MDisconnect,nil); return nil;
+            end;
+            if owner.untilClose then begin
+              if owner.chunked then owner:ArmChunk(ep,self)
+              else if not owner.autoByteLimit then
+                owner.fastEnd:=Min(Length(owner.body),Min(owner.byteLimit-1,owner.progressBytes+4095));
+              return nil;
+            end;
+            local remaining:=owner.expected-owner.received;
+            if remaining<=0 then begin
+              ep:SetInputSpec(nil); owner:BodyReady();
+              if owner.canFollow and owner.followPath and not owner.abortRequested then AddDeferredSend(owner,'Follow,nil)
+              else AddDeferredSend(owner.client,'MDisconnect,nil);
+            end else begin
+              // Termination is sampled by SetInputSpec, not on each receive.
+              local blockSize:=owner.limits.memory_receive_bytes; if owner.bodyOnStore then blockSize:=owner.limits.package_receive_bytes;
+              if owner.bodyOnStore or owner.binaryBody then SetLength(self.target.data,Min(blockSize,remaining));
+              self.termination:={byteCount:Min(blockSize,remaining)};
+              ep:SetInputSpec(self);
+            end;
+          end,
+        }}],
+        MConnectionClosed:func() owner:Closed(connectionID),
+      };
+      if not IsFrame(client._proto) then self:Fail("NHttpLib 3.5 is required");
+      // NHttpLib also schedules MDisconnect as a function object. In that
+      // context inherited: has no reliable implementor; bind the original
+      // method under an explicit slot and invoke it on the actual client.
+      client.OboeNativeDisconnect:=client._proto.MDisconnect;
+      client.OboeNativeSend:=client._proto.MSend;
+      client.OboeNativeConnect:=client._proto.Mconnect;
+      client:MGet(parts.host,parts.port,parts.path);
+    end onexception |evt| do begin
+      OboeDiagnostics:Log("OBOE_HTTP_START_ERROR "&SymbolName(CurrentException().name));
+      self.error:="Unable to start HTTP request";
+      if IsString(CurrentException().message) then self.error:=CurrentException().message;
+      self:Finish();
+    end;
+  end,
+  // Only an explicitly negotiated second GET to the same helper is allowed.
+  // The connection never survives the transaction or crosses a navigation.
+  Follow:func() begin
+    if done or abortRequested or not client or client.closing then return nil;
+    self.reused:=true; self.canFollow:=nil;
+    self.body:=MakeBinary(0,'binary); self.received:=0; self.expected:=nil; self.ready:=nil;
+    self.headers:=nil; self.headerSeconds:=0; self.progressBytes:=0; self.httpStatus:=0; self.binaryBody:=nil;
+    self.fixedTarget:=true; self:ArmDeadline(limits.request_seconds);
+    client.fRemoteFileName:=followPath; client.fBytesRead:=0; client.fHeaders:=nil; client.fContentLength:=0;
+    client.fContentType:=nil; client.fHTTPResult:=404;
+    self.followPath:=nil;
+    OboeDiagnostics:Log("OBOE_REUSE_HELPER");
+    client:MSend();
+  end,
+  ArmChunk:func(ep,spec) begin
+    // Keep the endpoint's bytes representation stable for the whole response.
+    // Chunk sizes let us batch the data without risking a lost final buffer.
+
+    local size:=1;
+    if StrEqual(chunkState,"data") then size:=Min(limits.memory_receive_bytes,chunkRemaining);
+    spec.termination:={byteCount:size}; ep:SetInputSpec(spec);
+  end,
+  ChunkByte:func(value) begin
+    if StrEqual(chunkState,"dataCR") then begin if value<>13 then self:Fail("Missing chunk CR"); self.chunkState:="dataLF"; return nil; end;
+    if StrEqual(chunkState,"dataLF") then begin if value<>10 then self:Fail("Missing chunk LF"); self.chunkState:="size"; return nil; end;
+    if chunkDone then return nil;
+    if value<>10 then begin
+      if StrLen(chunkLine)>=1024 then self:Fail("Chunk header limit");
+      self.chunkLine:=chunkLine&Chr(value); return nil;
+    end;
+    if StrLen(chunkLine)=0 or Ord(chunkLine[StrLen(chunkLine)-1])<>13 then self:Fail("Invalid chunk line");
+    local line:=SubStr(chunkLine,0,StrLen(chunkLine)-1); self.chunkLine:=Clone("");
+    if StrEqual(chunkState,"trailers") then begin if StrLen(line)=0 then self.chunkDone:=true; return nil; end;
+    local semi:=StrPos(line,";",0); if semi<>nil then line:=SubStr(line,0,semi);
+    if StrLen(line)=0 or StrLen(line)>8 then self:Fail("Invalid chunk size");
+    local count:=0;
+    for i:=0 to StrLen(line)-1 do begin
+      local code:=Ord(line[i]); local digit:=-1;
+      if code>=48 and code<=57 then digit:=code-48;
+      if code>=65 and code<=70 then digit:=code-55 else if code>=97 and code<=102 then digit:=code-87;
+      if digit<0 or digit>15 or count>16777215 then self:Fail("Invalid chunk size");
+      count:=count*16+digit;
+    end;
+    self.chunkRemaining:=count;
+    if count=0 then self.chunkState:="trailers" else self.chunkState:="data";
+    return nil;
+  end,
+  Response:func() {sourceURL:sourceURL,finalURL:url,status:httpStatus,
+    headers:headers,contentType:contentType,body:body,error:error,redirectURL:redirectURL,
+    needsApproval:needsApproval,expectedBytes:expected,partial:partial},
+  BodyReady:func() begin
+    if ready or error or bodyOnStore then return nil;
+    self.ready:=true;
+    if body then SetLength(body,received);
+    if sink then begin
+      local consumed:=sink:?HTTPReady(self:Response(),requestID,self);
+      if consumed then self.body:=nil; // Parsed Document now owns the useful data.
+    end;
+  end,
+  Closed:func(connectionID) begin
+    if done or connectionID<>attempt or client=nil then return nil;
+    self.client:=nil;
+    if abortRequested then return self:Finish();
+    if nextURL then begin OboeTimers:Arm(self,'startTimer,'Start,[nextURL],500); return nil; end;
+    if not error and not redirectURL and (httpStatus<200 or httpStatus>=300) then self.error:="HTTP connection failed";
+    if not error and not redirectURL and not untilClose and not metadataOnly and (expected=nil or (received<>expected and not (partial and received=byteLimit))) then self.error:="Truncated HTTP response";
+    if chunked and not chunkDone and not partial and error=nil then self.error:="Truncated chunked HTTP response";
+    self:Finish();
+  end,
+  Finish:func() begin
+    if done then return nil;
+    OboeTimers:Cancel(self,'httpTimer); OboeTimers:Cancel(self,'startTimer);
+    self.done:=true;
+    if headerSeconds>0 then OboeDiagnostics:Log("OBOE_HTTP_BODY_SECONDS "&NumberStr(received)&" "&NumberStr(TimeInSeconds()-headerSeconds));
+    if body and not bodyOnStore then SetLength(body,received);
+    if bodyOnStore and (error or abortRequested) then begin
+      try ClearVBOCache(body) onexception |evt| do nil;
+      self.body:=nil; GC();
+    end;
+    local receiver:=sink; self.sink:=nil;
+    if receiver then receiver:HTTPComplete({sourceURL:sourceURL,finalURL:url,status:httpStatus,
+      headers:headers,contentType:contentType,body:body,error:error,redirectURL:redirectURL,
+      needsApproval:needsApproval,expectedBytes:expected,partial:partial},requestID);
+    self.body:=nil;
+  end,
+  ArmDeadline:func(seconds) begin
+    self.deadlineSerial:=deadlineSerial+1;
+    OboeTimers:Arm(self,'httpTimer,'Deadline,[deadlineSerial],seconds*1000);
+  end,
+  Deadline:func(serial) begin
+    if done or serial<>deadlineSerial then return nil;
+    // A validated body is already visible. Cleanup must not turn it into a failed request.
+    if not ready then self.error:="HTTP request deadline exceeded";
+    self:Abort();
+  end,
+  Stop:func() begin
+    if done then return nil;
+    if client=nil then return self:Finish();
+    if client.closing or client.fStatus='grabbingLink or client.fStatus='unbinding or
+       client.fStatus='releasing or client.fStatus='cleaning or client.fStatus='disconnecting then return nil;
+    // The normal body-complete path clears the input spec and defers the
+    // disconnect. Cancel(nil) followed by immediate disconnect left NIE
+    // stuck at Unbinding on a partially received response.
+    if client.fStatus='sending then begin
+      try client.fEndPoint:SetInputSpec(nil) onexception |evt| do nil;
+      AddDeferredSend(client,'MDisconnect,nil);
+      return nil;
+    end;
+    try client:MCancelScript() onexception |evt| do OboeDiagnostics:Log("OBOE_HTTP_ABORT_FAILED");
+  end,
+  Abort:func() begin
+    if done or abortRequested then return nil;
+    OboeTimers:Cancel(self,'httpTimer); OboeTimers:Cancel(self,'startTimer);
+    self.abortRequested:=true; self.nextURL:=nil;
+    AddDeferredSend(self,'Stop,nil);
+  end,
+  Cancel:func() begin
+    if not ready and error=nil then self.error:="HTTP request cancelled";
+    self:Abort();
+  end,
+  UTF8:func(bytes) self:UTF8Range(bytes,0,Length(bytes)),
+  UTF8Range:func(bytes,start,count) self:DecodeUTF8(bytes,start,count,nil),
+  DecodeUTF8:func(bytes,start,count,partialText) begin
+    if start<0 or count<0 or start+count>Length(bytes) then self:Fail("Invalid UTF-8 byte range");
+    local result:=Clone(""); local chunks:=[]; local i:=start; local stop:=start+count;
+    local scratch:=nil;
+    while i<stop do begin
+      local ch:=ExtractByte(bytes,i); i:=i+1;
+      if ch>=32 and ch<127 and i+7<=stop then begin
+        // Convert printable ASCII in bounded ROM calls. Control bytes and
+        // UTF-8 sequences still take the strict decoder below.
+        local first:=i-1; local last:=Min(stop,first+255);
+        while i<last do begin
+          local code:=ExtractByte(bytes,i);
+          if code<32 or code>=127 then break;
+          i:=i+1;
+        end;
+        local n:=i-first;
+        if scratch=nil then scratch:=MakeBinary(256,'binary);
+        StuffByte(scratch,0,n); BinaryMunger(scratch,1,n,bytes,first,n);
+        // Some ROM conversions return an empty or short run. Never drop
+        // printable bytes when switching between ASCII and multibyte text.
+        local ascii:=ExtractPString(scratch,0);
+        if IsString(ascii) and StrLen(ascii)=n then result:=result&ascii
+        else for k:=first to i-1 do result:=result&Chr(ExtractByte(bytes,k));
+        ch:=nil;
+      end else if ch>=128 then begin
+        local count:=0; local minimum:=0;
+        if ch>=194 and ch<224 then begin ch:=ch-192; count:=1; minimum:=128; end
+        else if ch>=224 and ch<240 then begin ch:=ch-224; count:=2; minimum:=2048; end
+        else if ch>=240 and ch<=244 then begin ch:=ch-240; count:=3; minimum:=65536; end
+        else self:Fail("Invalid UTF-8 response");
+        for j:=1 to count do begin
+          if i>=stop then begin
+            if partialText then begin AddArraySlot(chunks,result); return Stringer(chunks); end;
+            self:Fail("Truncated UTF-8 response");
+          end;
+          local next:=ExtractByte(bytes,i); i:=i+1;
+          if next<128 or next>191 then self:Fail("Invalid UTF-8 response");
+          ch:=ch*64+next-128;
+        end;
+        if ch<minimum or ch>1114111 or (ch>=55296 and ch<=57343) then self:Fail("Invalid Unicode response");
+      end;
+      if ch=nil then nil else if ch<65536 then result:=result&Chr(ch)
+      else begin ch:=ch-65536; result:=result&Chr(55296+ch div 1024)&Chr(56320+ch mod 1024); end;
+      if StrLen(result)>=128 then begin AddArraySlot(chunks,result); result:=Clone(""); end;
+    end;
+    AddArraySlot(chunks,result); Stringer(chunks);
+  end,
+  Text:func(bytes,mime) self:PageText(bytes,mime,nil),
+  PageText:func(bytes,mime,partialText) begin
+    local lower:=urls:Lower(mime); local at:=StrPos(lower,"charset=",0);
+    if at=nil then return self:DecodeUTF8(bytes,0,Length(bytes),partialText);
+    local charset:=urls:Trim(SubStr(lower,at+8,StrLen(lower)-at-8));
+    local stop:=StrPos(charset,";",0); if stop<>nil then charset:=urls:Trim(SubStr(charset,0,stop));
+    if StrLen(charset)>1 and charset[0]=$" then charset:=SubStr(charset,1,StrLen(charset)-2);
+    if StrEqual(charset,"utf-8") or StrEqual(charset,"utf8") or StrEqual(charset,"us-ascii") then return self:DecodeUTF8(bytes,0,Length(bytes),partialText);
+    local windows:=StrEqual(charset,"windows-1252") or StrEqual(charset,"cp1252");
+    if not windows and not StrEqual(charset,"iso-8859-1") and not StrEqual(charset,"latin1") then self:Fail("Unsupported page text encoding: "&charset);
+    local map:=[8364,129,8218,402,8222,8230,8224,8225,710,8240,352,8249,338,141,381,143,144,8216,8217,8220,8221,8226,8211,8212,732,8482,353,8250,339,157,382,376];
+    local chunks:=[]; local result:=Clone("");
+    for i:=0 to Length(bytes)-1 do begin
+      local ch:=ExtractByte(bytes,i);
+      if windows and ch>=128 and ch<160 then ch:=map[ch-128];
+      result:=result&Chr(ch);
+      if StrLen(result)>=128 then begin AddArraySlot(chunks,result); result:=Clone(""); end;
+    end;
+    AddArraySlot(chunks,result); Stringer(chunks);
+  end,
+};

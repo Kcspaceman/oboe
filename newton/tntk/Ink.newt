@@ -1,0 +1,112 @@
+// Temporary, unrecognised strokes. No soup or preferences are written.
+OboeInk := {
+  browser:nil, cache:nil,
+  Init:func() begin self.cache:=[]; end,
+  Reset:func(entry) begin
+    if HasSlot(entry,'ink) then OboeWire:DropSlot(entry,'ink);
+    if HasSlot(entry,'inkDocument) then OboeWire:DropSlot(entry,'inkDocument);
+    self:Prune();
+  end,
+  Prune:func() begin
+    local kept:=[]; local c:=browser.controller; local current:=nil;
+    if c.position>=0 then current:=c.entries[c.position];
+    foreach entry in cache do if HasSlot(entry,'ink) and entry.ink then begin
+      local live:=entry=current;
+      foreach item in c.cache.items do if item.entry=entry then live:=true;
+      if live then begin
+        entry.ink.documentCost:=0;
+        entry.ink.cost:=entry.ink.points*8+Length(entry.ink.strokes)*32;
+        AddArraySlot(kept,entry);
+      end else begin OboeWire:DropSlot(entry,'ink); if HasSlot(entry,'inkDocument) then OboeWire:DropSlot(entry,'inkDocument); end;
+    end;
+    self.cache:=kept;
+    local bytes:=0; foreach entry in cache do bytes:=bytes+entry.ink.cost;
+    while Length(cache)>kOboeLimits.ink_pages or bytes>kOboeLimits.ink_cache_bytes do begin
+      local at:=0; if cache[0]=current and Length(cache)>1 then at:=1;
+      local oldest:=cache[at]; bytes:=bytes-oldest.ink.cost;
+      OboeWire:DropSlot(oldest,'ink);
+      for i:=at+1 to Length(cache)-1 do cache[i-1]:=cache[i]; SetLength(cache,Length(cache)-1);
+    end;
+  end,
+  Add:func(points) begin
+    local c:=browser.controller; local entry:=c.entries[c.position];
+    if not HasSlot(entry,'ink) then begin
+      // Documents already live in the bounded flash cache; retain strokes only.
+      entry.ink:={strokes:[],points:0,cost:0,documentCost:0}; AddArraySlot(cache,entry);
+    end;
+    local ink:=entry.ink; local count:=Length(points) div 2;
+    if Length(ink.strokes)>=kOboeLimits.ink_strokes or ink.points+count>kOboeLimits.ink_points then begin
+      SetValue(browser.status,'text,"Sketch limit reached for this page."); return nil;
+    end;
+    AddArraySlot(ink.strokes,points); ink.points:=ink.points+count; ink.cost:=ink.cost+Length(points)*4+32;
+    self:Prune(); browser.inkView:Dirty();
+  end,
+  Capture:func(unit) begin
+    local readerSerial:=browser.readerSerial;
+    local held:=nil; local start:=Ticks();
+    local down:=GetPointsArray(unit); local pressed:=nil;
+    // Delegate real page controls before consuming the stroke. Their native
+    // tracker owns press feedback, cancellation and pen-up activation.
+    if browser.controller.document and Length(down)>=2 then foreach target in browser.inkTargets do if target.nativeControl then begin
+      local b:=target:GlobalBox();
+      if down[1]>=b.left and down[1]<b.right and down[0]>=b.top and down[0]<b.bottom then begin
+        target:ViewClickScript(unit); return true;
+      end;
+    end;
+    if Length(down)>=2 then foreach target in browser.inkTargets do if pressed=nil and target.href then begin
+      local b:=target:GlobalBox();
+      if down[1]>=b.left and down[1]<b.right and down[0]>=b.top and down[0]<b.bottom then begin
+        pressed:=target.href; browser:HighlightLink(pressed);
+      end;
+    end;
+    while not StrokeDone(unit) do Sleep(1);
+    held:=Ticks()-start>=45;
+    if readerSerial<>browser.readerSerial then return true;
+    browser:ClearLinkHighlight();
+    local raw:=GetPointsArray(unit); if Length(raw)<2 then return true;
+    local box:=browser.inkView:GlobalBox(); local points:=[];
+    local minX:=raw[1]; local maxX:=minX; local minY:=raw[0]; local maxY:=minY;
+    for i:=0 to Length(raw)-2 by 2 do begin minX:=Min(minX,raw[i+1]); maxX:=Max(maxX,raw[i+1]); minY:=Min(minY,raw[i]); maxY:=Max(maxY,raw[i]); end;
+    if maxX-minX<=4 and maxY-minY<=4 then begin
+      foreach target in browser.inkTargets do begin
+        local b:=target:GlobalBox();
+        if raw[1]>=b.left and raw[1]<b.right and raw[0]>=b.top and raw[0]<b.bottom then begin
+          if held and target.href then browser:OpenModeMenu(target.href,nil,target)
+          else if target.href then begin
+            if pressed=nil then browser:HighlightLink(target.href);
+            browser:ActivateLink(target.href,readerSerial);
+          end
+          else if browser.controller.document then begin
+            if target.inkInput then begin SetKeyView(target,0); target:?ViewClickScript(unit); end
+            else target:?ButtonClickScript();
+          end;
+          return true;
+        end;
+      end;
+      return true;
+    end;
+    if browser.controller.document=nil or not browser.bookmarks:Setting('allowDrawing) then return true;
+    // Swallow stray pen starts beside an input. Actual field strokes go to protoInputLine.
+    foreach item in browser.fieldViews do if item.view then begin
+      local fieldBox:=item.view:GlobalBox();
+      if raw[1]>=fieldBox.left-12 and raw[1]<fieldBox.right+12 and
+         raw[0]>=fieldBox.top-14 and raw[0]<fieldBox.bottom+14 then return true;
+    end;
+    // At most 256 evenly sampled points per stroke, including both ends.
+    local count:=Length(raw) div 2; local keep:=Min(256,count);
+    for i:=0 to keep-1 do begin
+      local at:=2*(i*(count-1) div Max(1,keep-1));
+      AddArraySlot(points,Max(0,raw[at]-box.top)); AddArraySlot(points,Max(0,raw[at+1]-box.left));
+    end;
+    self:Add(points); true;
+  end,
+};
+OboeInkLayer := {
+  viewClass:clView,viewFlags:vVisible+vClipping+vClickable+vStrokesAllowed,viewFormat:vfNone,
+  ViewClickScript:func(unit) browser.ink:Capture(unit),
+  ViewDrawScript:func() begin
+    local c:=browser.controller; local entry:=c.entries[c.position];
+    if c.document and HasSlot(entry,'ink) then foreach points in entry.ink.strokes do
+      for i:=2 to Length(points)-2 by 2 do self:DrawShape(MakeLine(points[i-1],points[i-2],points[i+1],points[i]),{penSize:3,penPattern:PackRGB(13107,13107,13107)});
+  end,
+};

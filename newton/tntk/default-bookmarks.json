@@ -1,0 +1,137 @@
+[
+  {
+    "title": "Wikipedia",
+    "url": "https://www.wikipedia.org/",
+    "group": "Explore"
+  },
+  {
+    "title": "Google",
+    "url": "https://www.google.com/",
+    "group": "Explore"
+  },
+  {
+    "title": "Wiby search",
+    "url": "https://www.wiby.me/",
+    "group": "Explore"
+  },
+  {
+    "title": "The first website",
+    "url": "http://info.cern.ch/hypertext/WWW/TheProject.html",
+    "group": "Explore"
+  },
+  {
+    "title": "UNNA",
+    "url": "http://www.unna.org/",
+    "group": "Newton & retro"
+  },
+  {
+    "title": "NewtonTalk",
+    "url": "https://newtontalk.net/",
+    "group": "Newton & retro"
+  },
+  {
+    "title": "Low End Mac",
+    "url": "https://lowendmac.com/",
+    "group": "Newton & retro"
+  },
+  {
+    "title": "PDA-Soft",
+    "url": "https://www.pda-soft.de/en/english.html",
+    "group": "Newton & retro"
+  },
+  {
+    "title": "This day in tech",
+    "url": "https://thisdayintechhistory.com/",
+    "group": "Newton & retro"
+  },
+  {
+    "title": "Ars Technica",
+    "url": "https://arstechnica.com/",
+    "group": "News & space"
+  },
+  {
+    "title": "MacRumors",
+    "url": "https://www.macrumors.com/",
+    "group": "News & space"
+  },
+  {
+    "title": "Space.com",
+    "url": "https://www.space.com/",
+    "group": "News & space"
+  },
+  {
+    "title": "ScienceDaily",
+    "url": "https://www.sciencedaily.com/",
+    "group": "News & space"
+  },
+  {
+    "title": "NASA picture of the day",
+    "url": "https://science.nasa.gov/apod/",
+    "group": "News & space"
+  },
+  {
+    "title": "CNN",
+    "url": "https://www.cnn.com/",
+    "group": "News & space"
+  },
+  {
+    "title": "CNN Lite",
+    "url": "https://lite.cnn.com/",
+    "group": "News & space"
+  },
+  {
+    "title": "Google News",
+    "url": "https://news.google.com/",
+    "group": "World news"
+  },
+  {
+    "title": "BBC News",
+    "url": "https://www.bbc.com/news",
+    "group": "World news"
+  },
+  {
+    "title": "ABC News Australia",
+    "url": "https://www.abc.net.au/news/",
+    "group": "World news"
+  },
+  {
+    "title": "DW Germany",
+    "url": "https://www.dw.com/en/top-stories/s-9097",
+    "group": "World news"
+  },
+  {
+    "title": "CNA Singapore",
+    "url": "https://www.channelnewsasia.com/",
+    "group": "World news"
+  },
+  {
+    "title": "CBC News",
+    "url": "https://www.cbc.ca/news",
+    "group": "News & space"
+  },
+  {
+    "title": "CBC Lite",
+    "url": "https://www.cbc.ca/lite/news",
+    "group": "News & space"
+  },
+  {
+    "title": "NPR",
+    "url": "https://www.npr.org/",
+    "group": "News & space"
+  },
+  {
+    "title": "NPR text",
+    "url": "https://text.npr.org/",
+    "group": "News & space"
+  },
+  {
+    "title": "A.Word.A.Day",
+    "url": "https://www.wordsmith.org/words/today.html",
+    "group": "Reading"
+  },
+  {
+    "title": "Project Gutenberg",
+    "url": "https://www.gutenberg.org/ebooks/",
+    "group": "Reading"
+  }
+]

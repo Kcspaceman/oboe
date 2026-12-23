@@ -1,0 +1,1633 @@
+// Newton presentation. Every page is rendered from the same Document model.
+// Draw small monochrome icons with Newton's own bitmap/shape primitives.
+OboeIconButton := {
+  _proto:protoPictureButton, viewJustify:vjCenterH+vjCenterV, strokes:[],
+  ViewSetupFormScript:func() begin
+    self.icon:=MakeBitmap(13,13,{depth:4});
+    foreach line in strokes do
+      DrawIntoBitmap(MakeLine(line[0]*12 div 14,line[1]*12 div 14,line[2]*12 div 14,line[3]*12 div 14),{penSize:1},self.icon);
+  end,
+};
+OboeHistoryButton := {
+  _proto:OboeIconButton,direction:0,choices:nil,
+  ButtonClickScript:func() controller:GoHistory(controller.position+direction),
+  ViewClickScript:func(unit) begin
+    local box:=self:GlobalBox(); local start:=Ticks();
+    if bookmarks:Setting('tapSounds) then try Clicker() onexception |evt| do nil;
+    self:Hilite(true);
+    while not StrokeDone(unit) do Sleep(1);
+    self:Hilite(nil);
+    local points:=GetPointsArray(unit); local n:=Length(points);
+    if n<2 or points[n-1]<box.left or points[n-1]>=box.right or points[n-2]<box.top or points[n-2]>=box.bottom then return true;
+    if Ticks()-start>=45 then self:ShowHistory() else self:ButtonClickScript();
+    true;
+  end,
+  ShowHistory:func() begin
+    local menu:=[]; self.choices:=[]; local index:=controller.position+direction;
+    while index>=0 and index<Length(controller.entries) do begin
+      local entry:=controller.entries[index]; local title:=entry.title;
+      if not IsString(title) or StrLen(title)=0 then title:=entry.url;
+      AddArraySlot(menu,base:ShortTitle(title,245)); AddArraySlot(choices,entry);
+      index:=index+direction;
+    end;
+    if Length(menu)>0 then begin
+      self.popup:=menu; self:PopupMenu(menu,nil);
+      OboeDiagnostics:Log("OBOE_HISTORY_MENU "&NumberStr(direction));
+    end;
+  end,
+  PickActionScript:func(index) begin
+    if index>=0 and index<Length(choices) then
+      for i:=0 to Length(controller.entries)-1 do if controller.entries[i]=choices[index] then return controller:GoHistory(i);
+  end,
+};
+// Solid 2/15 grey, one shade darker than the initial chrome.
+OboeChrome := {
+  viewClass:clView,viewFlags:vVisible,viewFormat:vfNone,bitmap:nil,shade:34,
+  ViewSetupDoneScript:func() begin
+    self.bitmap:=MakeBitmap(viewBounds.right-viewBounds.left,viewBounds.bottom-viewBounds.top,{depth:4});
+    for at:=ExtractLong(bitmap.data,0) to Length(bitmap.data)-1 do StuffByte(bitmap.data,at,shade);
+  end,
+  ViewDrawScript:func() begin if bitmap then self:DrawShape(bitmap,nil); end,
+};
+OboeReadingTextLayer := {
+  viewClass:clView,viewFlags:vVisible+vClipping,browser:nil,
+  DrawLine:func(text,font,left,top,right,bottom) self:DrawShape(MakeText(text,left,top,right,top+FontHeight(font)),{font:font}),
+      ViewDrawScript:func() begin
+        local top:=browser.readerOffset;
+        local bottom:=top+browser.reader.viewBounds.bottom-browser.reader.viewBounds.top;
+        foreach run in browser.textRuns do begin
+          if IsFrame(run) then begin
+            for i:=0 to Length(run.lines)-2 by 2 do begin
+              local y:=run.lines[i+1];
+              if y+run.height>=top and y<=bottom then self:DrawLine(run.lines[i],run.font,run.left,y,run.right,y+run.height);
+            end;
+          end else if run[5]>=top and run[3]<=bottom then
+            if run[0]=nil then self:DrawShape(MakeLine(run[2],run[3],run[4],run[5]),{penSize:1,penPattern:vfGray})
+            else self:DrawLine(run[0],run[1],run[2],run[3],run[4],run[5]);
+        end;
+      end};
+// MP2100 ROM's root idle callback owns the backOff timeout. Observe that
+// callback only during a load so a manual off is not mistaken for a timeout.
+OboeObserveLightIdle := func() begin
+  local root:=GetRoot(); local app:=root.|Oboe:LightOwner|;
+  local before:=BackLightStatus();
+  local next:=root:|Oboe:PriorIdle|();
+  if app and before and not BackLightStatus() then app:LightTimedOut();
+  next;
+end;
+// A downward folder tab: native popup tracking with a custom, inverted tab face.
+OboeSiteTab := {
+  _proto:protoPopupButton,viewFont:ROM_fontSystem10Bold,
+  viewJustify:vjCenterH+vjCenterV,viewFormat:vfNone,
+  ViewDrawScript:func() begin
+    local w:=viewBounds.right-viewBounds.left; local h:=viewBounds.bottom-viewBounds.top;
+    local shape:=MakePolygon([0,0,w-1,0,w-4,3,w-6,h-4,w-9,h-1,9,h-1,6,h-4,4,3,0,0]);
+    self:DrawShape(shape,{penSize:0,fillPattern:PackRGB(39321,39321,39321)});
+    TextBox("Site menu",{font:viewFont,justification:'center},SetBounds(7,1,w-7,h-1));
+    self:DrawShape(shape,{penSize:0,fillPattern:vfBlack,transferMode:modeXor});
+  end,
+  ResetAppearance:func() begin self:Hilite(nil); SetValue(self,'viewFormat,vfNone); self:Dirty(); end,
+};
+mainView := {
+  _proto:protoApp, viewChildren:[], viewFormat:vfFillWhite,
+  title:kAppLabel, buildID:kBuildID, diagnostics:OboeDiagnostics, previewPrototype:OboePreview, preview:nil,
+  browserPrototype:OboeBrowser, transportPrototype:OboeTransport, layoutPrototype:OboeLayout, bookmarksPrototype:OboeBookmarks, bookmarks:nil, ink:nil, inkView:nil, inkTargets:nil, controller:nil, fieldViews:nil,
+  memory:OboeMemory,metrics:nil,addressSlip:nil,informationSlip:nil,updates:nil,benchmark:nil,usage:nil,usageDirty:0,countedImage:-1,
+  restoreLight:nil,lightExpired:nil,focusSerial:0,appClosed:nil,siteMenuView:nil,pinnedMenuID:nil,linkTemplates:nil,linkViews:nil,
+  keyLink:nil,reading:nil,figures:nil,
+  RefreshArrows:func() begin
+    foreach button in nav:ChildViewFrames() do if button.direction<>nil then begin
+      local index:=controller.position+button.direction;
+      if not HasSlot(button,'activeIcon) then begin
+        button.activeIcon:=button.icon; button.greyIcon:=MakeBitmap(13,13,{depth:4});
+        foreach line in button.strokes do DrawIntoBitmap(MakeLine(line[0]*12 div 14,line[1]*12 div 14,line[2]*12 div 14,line[3]*12 div 14),{penSize:1,penPattern:PackRGB(39321,39321,39321)},button.greyIcon);
+      end;
+      if index<0 or index>=Length(controller.entries) then begin
+        SetValue(button,'icon,button.greyIcon); SetValue(button,'viewFlags,BAnd(button.viewFlags,BNot(vClickable)));
+      end else begin
+        SetValue(button,'icon,button.activeIcon); SetValue(button,'viewFlags,BOr(button.viewFlags,vClickable));
+      end;
+    end;
+  end,
+  CopyReading:func(addressOnly) begin
+    local doc:=controller.document; if not doc or operation then return nil;
+    local value:=doc.canonicalURL; local message:="Address copied.";
+    local section:=StrPos(value,"#oboe-section=",0);
+    if section<>nil then value:=SubStr(value,0,section);
+    local source:=value;
+    if not addressOnly then begin
+      value:=Clone(doc.title); message:="Text copied. Paste into Notes.";
+      foreach block in doc.blocks do if not StrEqual(block.id,"oboe-section-links") and not OboeWire:Contains(["form","menu","rule"],block.kind) and
+        IsString(block.text) and StrLen(block.text)>0 and not StrEqual(block.text,doc.title) then begin
+        if StrLen(value)+StrLen(block.text)>6000 then begin
+          value:=value&"\r"&SubStr(block.text,0,Max(0,6000-StrLen(value)))&"...";
+          message:="Excerpt copied. Paste into Notes."; break;
+        end;
+        value:=value&"\r"&block.text;
+      end;
+      if StrPos(doc.canonicalURL,"http://fixtures.local/",0)<>0 then value:=value&"\r\r"&source;
+    end;
+    try begin
+      SetClipboard({label:self:ShortTitle(doc.title,110),types:[['text]],data:[[{text:Clone(value)}]],bounds:pageTitle:GlobalBox()});
+      SetValue(status,'text,message);
+    end onexception |evt| do SetValue(status,'text,"Could not copy this page.");
+  end,
+  BrowserKeysActive:func() begin
+    not (appClosed or addressSlip or self.helperSlip or self.bookmarkSlip or informationSlip or
+      updates.slip or benchmark.slip or preview.shown);
+  end,
+  // Native command frames also participate in the Newton keyboard help slip.
+  _keyCommands:[
+    {char:$l,modifiers:33554432,keyMessage:'OboeLocation,name:"Open address",category:"Oboe"},
+    {char:$r,modifiers:33554432,keyMessage:'OboeReload,name:"Reload",category:"Oboe"},
+    {char:$b,modifiers:33554432,keyMessage:'OboeBookmarksMenu,name:"Bookmarks",category:"Oboe"},
+    {char:$d,modifiers:33554432,keyMessage:'OboeSavePage,name:"Bookmark page",category:"Oboe"},
+    {char:$h,modifiers:33554432,keyMessage:'OboeHome,name:"Home",category:"Oboe"},
+    {char:$y,modifiers:33554432,keyMessage:'OboeVisits,name:"History",category:"Oboe"},
+    {char:$.,modifiers:33554432,keyMessage:'OboeStop,name:"Stop",category:"Oboe"},
+  ],
+  OboeLocation:func(key) if self:BrowserKeysActive() and controller.document then self:OpenAddress(),
+  OboeReload:func(key) if self:BrowserKeysActive() then controller:Reload(),
+  OboeBookmarksMenu:func(key) if self:BrowserKeysActive() then bookmarkButton:ButtonClickScript(),
+  OboeSavePage:func(key) if self:BrowserKeysActive() and controller.document then self:BookmarkCurrentPage(),
+  OboeHome:func(key) if self:BrowserKeysActive() then self:Navigate(controller.homeURL),
+  OboeVisits:func(key) if self:BrowserKeysActive() and Length(controller.entries)>1 then pageTitle:ShowVisits(),
+  OboeStop:func(key) if self:BrowserKeysActive() then self:StopLoading(),
+  CycleLink:func(reverse) begin
+    local links:=linkTemplates; local count:=Length(links);
+    if count=0 then return nil;
+    local i:=0; local step:=1;
+    if reverse then begin i:=count-1; step:=-1; end;
+    if keyLink then begin
+      for j:=0 to count-1 do if links[j]=keyLink then i:=j+step;
+      if keyLink.liveView then keyLink.liveView:Dirty();
+    end;
+    if i<0 then i:=count-1; if i>=count then i:=0;
+    self.keyLink:=links[i]; local b:=keyLink.viewBounds;
+    if b.top<controller.scroll or b.bottom>controller.scroll+reader.viewBounds.bottom-reader.viewBounds.top then self:SetScroll(b.top-24);
+    if keyLink.liveView then keyLink.liveView:Dirty();
+  end,
+  ReaderKey:func(ch,flags) begin
+    // Newton uses bits 25, 26, 28 and the sign bit for Command, Shift, Option and Control.
+    if not self:BrowserKeysActive() or BAnd(flags,33554432)<>0 then return nil;
+    local n:=Ord(ch);
+    if n=27 then begin self:StopLoading(); return true; end;
+    if not controller.document then return nil;
+    if n=9 then begin self:CycleLink(BAnd(flags,67108864)<>0); return true; end;
+    if n=13 or n=3 then begin
+      if keyLink and keyLink.liveView and keyLink.viewBounds.bottom>controller.scroll and
+        keyLink.viewBounds.top<controller.scroll+reader.viewBounds.bottom-reader.viewBounds.top then self:LinkTapped(keyLink.href);
+      return true;
+    end;
+    if n=28 then begin controller:Back(); return true; end;
+    if n=29 then begin controller:Forward(); return true; end;
+    if n=30 or n=31 or n=32 then begin
+      local up:=n=30;
+      if flags<0 then begin if up then self:SetScroll(0) else self:SetScroll(contentHeight); end
+      else if n=32 or BAnd(flags,268435456)<>0 then begin if up then self:ViewScrollUpScript() else self:ViewScrollDownScript(); end
+      else if up then self:ScrollBy(-36) else self:ScrollBy(36);
+      return true;
+    end;
+    nil;
+  end,
+  readerTop:41,readerOffset:0,readerSerial:0,displayedMode:nil,width:320, height:410, contentHeight:0, helperCheckSerial:0, progressSlip:nil, operation:nil,progress:0,
+  viewBounds:{left:0,top:0,right:320,bottom:410},
+  ViewSetupFormScript:func() begin
+    local p:=GetAppParams();
+    self.width:=p.appAreaWidth; self.height:=p.appAreaHeight;
+    self.viewBounds:=SetBounds(p.appAreaLeft,p.appAreaTop,p.appAreaLeft+width,p.appAreaTop+height);
+  end,
+  ReorientToScreen:func() begin
+    if controller=nil then return nil;
+    if preview then preview:Cancel();
+    if controller and reader then self:ClearReader();
+    self:ViewSetupFormScript(); SetValue(self,'viewBounds,viewBounds);
+    foreach child in [topChrome,titleChrome,bottomChrome,heading,nav,pageTitle,bookmarkButton,menuHost,reader,footer] do begin
+      child:ViewSetupFormScript(); SetValue(child,'viewBounds,child.viewBounds);
+      if child=topChrome or child=titleChrome or child=bottomChrome then child:ViewSetupDoneScript();
+    end;
+    if controller then begin controller.imageWidth:=Min(width-28,kOboeLimits.image_width); controller.imageHeight:=Min(reader.viewBounds.bottom-reader.viewBounds.top-36,kOboeLimits.image_height); if controller.document then self:Render(); end;
+  end,
+  ViewSetupDoneScript:func() begin
+    try begin
+      self.stepChildren:=Clone(stepChildren); self.appClosed:=nil; self.focusSerial:=focusSerial+1;
+      self.controller:={_proto:browserPrototype,presenter:self,transport:{_proto:transportPrototype},
+        imageWidth:Min(width-28,kOboeLimits.image_width),
+        imageHeight:Min(reader.viewBounds.bottom-reader.viewBounds.top-36,kOboeLimits.image_height)};
+      self.bookmarks:={_proto:bookmarksPrototype}; bookmarks:Init();
+      self.figures:={_proto:OboeFigures,app:self,views:[],records:[]};
+      self.reading:=Clone(layoutPrototype.defaults);
+      if HasSlot(bookmarks.prefs,'reading) then self.reading:=Clone(bookmarks.prefs.reading);
+      self.usage:={pages:0,images:0}; self.usageDirty:=0; self.countedImage:=-1;
+      if HasSlot(bookmarks.prefs,'usage) then self.usage:=Clone(bookmarks.prefs.usage);
+      self.metrics:={_proto:OboeMetrics}; metrics:Init(bookmarks:Setting('diagnostics));
+      if HasSlot(bookmarks.prefs,'helperURL) then controller.transport.helperURL:=bookmarks.prefs.helperURL;
+      self.preview:={_proto:previewPrototype,browser:self};
+      self.benchmark:={_proto:OboeBenchmark,browser:self};
+      self.updates:={_proto:OboeUpdates,browser:self};
+      controller.autoImages:=bookmarks:Setting('autoImages);
+      if controller.autoImages then reading[4]:=0 else reading[4]:=1;
+      local sessionSeconds:=TimeInSeconds(); local sessionTicks:=Ticks();
+      // This direct packaged NumberStr call reproducibly raises -48803 here;
+      // the same runtime function lookup is verified in the startup regression.
+      local numberFunction:=GetGlobalFn(Intern("NumberStr"));
+      local secondsText:=call numberFunction with (sessionSeconds);
+      local ticksText:=call numberFunction with (sessionTicks);
+      controller.transport.sessionID:=Stringer([secondsText,"-",ticksText]);
+      if HasSlot(bookmarks.prefs,'browsingMode) then controller.transport.mode:=bookmarks.prefs.browsingMode;
+      controller:Init(); self.ink:={_proto:OboeInk,browser:self}; ink:Init(); controller:Navigate(controller.homeURL);
+      self.welcomeSound:={_proto:OboeSound}; welcomeSound:PlayWelcome();
+      self:WatchCaret(focusSerial); OboeDiagnostics:Log("OBOE_READER_READY");
+    end onexception |evt| do self:ReportError();
+  end,
+  ViewQuitScript:func() begin
+    if appClosed then return nil;
+    self.appClosed:=true;
+    self:StopLightWatch();
+    if updates then updates:Shutdown();
+    OboeTimers:Cancel(self,'pulseTimer);
+    if figures then figures:Reset();
+    OboeTimers:Cancel(self,'caretTimer); OboeTimers:Cancel(self,'overviewTimer);
+    if controller then begin
+      OboeTimers:Cancel(controller.transport,'pageTimer);
+      OboeTimers:Cancel(controller.transport,'pendingTimer);
+      controller.transport.pending:=nil;
+      if controller.transport.active and controller.transport.active.drainingFigure then controller.transport.active:Cancel();
+    end;
+    if addressSlip then addressSlip:Close();
+    if self.helperSlip then self.helperSlip:Close();
+    if self.bookmarkSlip then self.bookmarkSlip:Close();
+    self:StopLightWatch(); self:RestoreBacklight();
+    self:FlushUsage();
+    if informationSlip then informationSlip:Close();
+    if benchmark then benchmark:Close();
+    if welcomeSound then welcomeSound:Stop();
+    if preview then preview:Cancel();
+    if controller then begin controller.generation:=controller.generation+1; controller.transport:Cancel(controller.generation-1); self:StopLightWatch(); if controller.cache then controller.cache:Close(); end;
+    // Drop session references before the OS tears down the package.
+    if controller and controller.cache then controller.cache.soup:=nil;
+    if figures then figures.records:=[];
+    self.keyLink:=nil; self.bodyViews:=nil;
+    self.fieldViews:=nil; self.linkTemplates:=nil; self.linkViews:=nil;
+    self.textRuns:=nil; self.inkTargets:=nil; self.imageView:=nil;
+    if controller then begin
+      controller.document:=nil; controller.reusedDocument:=nil; controller.entries:=[];
+      controller.transport.imageDoc:=nil; controller.transport.preparedDoc:=nil;
+      if controller.cache then controller.cache.reusePlan:=nil;
+    end;
+    if ink then ink.cache:=[];
+    if bookmarks then bookmarks.prefs:=nil;
+    GC();
+    OboeDiagnostics:Log("OBOE_READER_CLOSED");
+  end,
+  ReportError:func() begin
+    local problem:=CurrentException();
+    OboeDiagnostics:Log("OBOE_FAIL reader "&SymbolName(problem.name));
+    if IsString(problem.message) then OboeDiagnostics:Log(problem.message);
+    foreach key,value in problem do OboeDiagnostics:Log(SymbolName(key)&"="&SPrintObject(value));
+    if IsFrame(problem.data) then foreach key,value in problem.data do OboeDiagnostics:Log(SymbolName(key)&"="&SPrintObject(value));
+    self:StopLightWatch(); self:RestoreBacklight(); self:CloseProgress(); SetValue(self.status,'text,"Unable to display this document.");
+  end,
+  CloseKeyboards:func() begin
+    foreach name in ['alphaKeyboard,'numericKeyboard,'numberKeyboard,'phoneKeyboard,'dateKeyboard,'timeKeyboard] do begin
+      local keyboard:=GetSlot(GetRoot(),name);
+      if IsFrame(keyboard) then try keyboard:?Close() onexception |evt| do nil;
+    end;
+    SetKeyView(nil,0); self:UpdateKeyboardButton();
+  end,
+  BeginPageLoad:func() begin
+    self:StopLightWatch();
+    if restoreLight then return nil;
+    try begin
+      if not BackLightStatus() then return nil;
+      if bookmarks:Setting('backlightSaver) then begin self.restoreLight:=true; BackLight(nil); return nil; end;
+      local root:=GetRoot(); local seconds:=GetUserConfig('backOff);
+      if IsInteger(seconds) and seconds>0 and root.viewIdleScript and not root.|Oboe:PriorIdle| then begin
+        root.|Oboe:PriorIdle|:=root.viewIdleScript; root.|Oboe:LightOwner|:=self;
+        root.viewIdleScript:=OboeObserveLightIdle;
+      end;
+    end onexception |evt| do self:StopLightWatch();
+  end,
+  LightTimedOut:func() begin
+    local seconds:=GetUserConfig('backOff);
+    if IsInteger(seconds) and seconds>0 and GetRoot():EventPause(nil)>=seconds then self.lightExpired:=true;
+  end,
+  StopLightWatch:func() begin
+    local root:=GetRoot();
+    if root.|Oboe:LightOwner|=self then begin
+      if root.viewIdleScript=OboeObserveLightIdle then begin
+        root.viewIdleScript:=root.|Oboe:PriorIdle|;
+        root.|Oboe:PriorIdle|:=nil;
+      end;
+      // An intervening wrapper may still delegate to ours.
+      root.|Oboe:LightOwner|:=nil;
+    end;
+    self.lightExpired:=nil;
+  end,
+  RestoreBacklight:func() begin
+    local wake:=restoreLight; self.restoreLight:=nil;
+    if lightExpired then try begin
+      local seconds:=GetUserConfig('backOff);
+      if IsInteger(seconds) and seconds>0 and GetRoot():EventPause(nil)>=seconds then wake:=true;
+    end onexception |evt| do nil;
+    self:StopLightWatch();
+    if wake then try begin if not BackLightStatus() then BackLight(true); end onexception |evt| do nil;
+  end,
+  UpdateKeyboardButton:func() begin
+    if keyboardButton=nil or bookmarks=nil then return nil;
+    local caret:=GetKeyView(); local show:=bookmarks:Setting('keyboardAlways);
+    if fieldViews then foreach item in fieldViews do if item.view=caret then show:=true;
+    local right:=width-62; if operation then right:=width-86;
+    SetValue(keyboardButton,'viewBounds,SetBounds(right-17,1,right,18));
+    if show then keyboardButton:Show() else keyboardButton:Hide();
+    local edge:=width-91; if show then edge:=right-25;
+    SetValue(status,'viewBounds,SetBounds(0,4,edge,22));
+    footer:Dirty();
+  end,
+  WatchCaret:func(serial) begin
+    if appClosed or serial<>focusSerial then return nil;
+    self:UpdateKeyboardButton(); OboeTimers:Arm(self,'caretTimer,'WatchCaret,[serial],1000);
+  end,
+  HighlightLink:func(url) begin
+    if bookmarks:Setting('tapSounds) then try Clicker() onexception |evt| do nil;
+    foreach item in inkTargets do if item.href and controller.transport.urls:Exact(item.href,url) then begin
+      SetValue(item,'viewFillPattern,PackRGB(43690,43690,43690)); SetValue(item,'viewFormat,vfFillCustom);
+    end;
+    RefreshViews();
+  end,
+  ClearLinkHighlight:func() begin
+    foreach item in inkTargets do if item.href then SetValue(item,'viewFormat,vfNone);
+  end,
+  LinkTapped:func(url) begin
+    self:HighlightLink(url); AddDeferredSend(self,'ActivateLink,[url,readerSerial]);
+  end,
+  ActivateLink:func(url,serial) begin
+    if serial<>readerSerial or not controller.document then return nil;
+    if StrPos(url,"#oboe-section=",0)<>nil then begin
+      local next:=controller:NextSection();
+      if next and OboeURL:Exact(next.href,url) then return controller:ContinueReading();
+    end;
+    controller.nextMode:=displayedMode; self:Navigate(url);
+  end,
+  OpenModeMenu:func(url,reload,target) begin
+    target.modeURL:=url; target.modeReload:=reload; target.modeBrowser:=self;
+    target.PickActionScript:=func(index) begin
+      local c:=modeBrowser.controller; local method:=["direct","helper"][index];
+      if modeReload then begin c:ReloadWith(method); end
+      else begin c.nextMode:=method; c.nextModeForced:=true; modeBrowser:Navigate(modeURL); end;
+    end;
+    target:PopupMenu(["Open direct","Open via helper"],nil);
+  end,
+  Navigate:func(url) begin
+    try controller:Navigate(url) onexception |evt| do self:ReportError();
+  end,
+  CommitInputs:func() begin
+    if fieldViews then foreach item in fieldViews do if not StrEqual(item.field.value,item.view.text) then begin
+      item.field.value:=Clone(item.view.text); controller.snapshotDirty:=true;
+    end;
+  end,
+  ClearReader:func() begin
+    if figures then figures:Reset();
+    self.keyLink:=nil; self.readerSerial:=readerSerial+1;
+    self.bodyViews:=nil; self.imagePending:=nil; self.linkViews:=[]; self.linkTemplates:=[]; self.fieldViews:=[]; self.inkTargets:=[]; self.textRuns:=[]; self.textLayer:=nil; self.imageView:=nil;
+    while Length(reader.stepChildren)>0 do RemoveStepView(reader,reader.stepChildren[0]);
+  end,
+  ClearSiteMenu:func() begin
+    if siteMenuView then begin try RemoveStepView(menuHost,siteMenuView) onexception |evt| do nil; self.siteMenuView:=nil; end;
+    self.pinnedMenuID:=nil; menuHost:Hide();
+  end,
+  WillNavigate:func() begin
+    if figures then figures:Reset();
+    self:CloseProgress();
+    self:StopLightWatch();
+    if preview then preview:Cancel();
+    if addressSlip then addressSlip:Close();
+    self:ClearSiteMenu(); if informationSlip then informationSlip:Close(); if updates then updates:Close(); if benchmark then benchmark:Close();
+  end,
+  AddReader:func(template) begin
+    local view:=AddStepView(reader,template);
+    if bodyViews and template._proto<>OboeInkLayer then AddArraySlot(bodyViews,view);
+    if template.buttonClickScript and not template.inkInput then AddArraySlot(inkTargets,view);
+    view;
+  end,
+  AddText:func(value,font,y) begin
+    // TotalTextBounds also handles preformatted text and explicit line breaks.
+    local item:={_proto:protoStaticText,text:value,viewFont:font,viewJustify:vjLeftH+vjTopV,
+      viewBounds:SetBounds(6,0,width-22,0)};
+    item.viewBounds:=TotalTextBounds(item,nil);
+    item.viewBounds.top:=y;
+    item.viewBounds.bottom:=item.viewBounds.bottom+y+3;
+    self:AddReader(item);
+    item.viewBounds.bottom+6;
+  end,
+  AddLink:func(link,y) begin
+    local label:=link.label;
+    if StrEqual(link.kind,"image") and OboeURL:Exact(label,link.href) then label:="Open picture";
+    local item:={_proto:protoTextButton,text:label,href:link.href,browser:self,
+      viewFont:ROM_fontSystem12,viewFormat:vfNone,viewJustify:vjLeftH+vjCenterV,
+      viewBounds:SetBounds(10,y,width-24,y+24),
+      ViewClickScript:func(unit) browser.ink:Capture(unit),
+      buttonClickScript:func() begin browser:LinkTapped(href); end};
+    self:AddReader(item); y+28;
+  end,
+  AddForm:func(form,y) begin
+      if form=nil then return y;
+      if pinnedMenuID and y<24 then y:=26;
+      y:=y+6;
+      local visible:=0; local textFields:=0; local submitLabel:=form.submitLabel; if StrLen(submitLabel)=0 then submitLabel:="Submit";
+      local buttonWidth:=layoutPrototype:Width(submitLabel,ROM_fontSystem12)+18;
+      foreach field in form.fields do if StrEqual(field.type,"text") or StrEqual(field.type,"search") or StrEqual(field.type,"checkbox") or StrEqual(field.type,"radio") then visible:=visible+1;
+      foreach field in form.fields do if StrEqual(field.type,"text") or StrEqual(field.type,"search") then textFields:=textFields+1;
+      local inline:=visible=1 and textFields=1 and buttonWidth<width div 2; local buttonY:=y;
+      foreach field in form.fields do begin
+        if StrEqual(field.type,"text") or StrEqual(field.type,"search") then begin
+          local label:=field.label;
+          if StrLen(label)>0 and not StrEqual(label,field.name) then y:=self:AddText(label,ROM_fontSystem10,y);
+          y:=Max(24,y+7); local edge:=width-24; if inline then edge:=edge-buttonWidth-14;
+          buttonY:=y+5;
+          local input:={_proto:protoInputLine,inkInput:true,browser:self,formID:form.id,text:Clone(field.value),viewFont:ROM_fontSystem12,
+            textFlags:vSingleKeystrokes,viewBounds:SetBounds(14,y,edge,y+30),
+            ViewKeyDownScript:func(ch,flags) begin
+              if Ord(ch)=27 then begin SetKeyView(browser.reader,0); return true; end;
+              if Ord(ch)=13 or Ord(ch)=3 then begin AddDeferredSend(browser,'Submit,[formID]); return true; end;
+              inherited:?ViewKeyDownScript(ch,flags);
+            end};
+          AddArraySlot(fieldViews,{field:field,formID:form.id,template:input,view:nil}); y:=y+41;
+        end else if StrEqual(field.type,"checkbox") or StrEqual(field.type,"radio") then begin
+          local label:=field.label;
+          if StrLen(label)=0 then label:=field.name&": "&field.value;
+          local prefix:="[ ] "; if field.checked then prefix:="[x] ";
+          self:AddReader({_proto:protoTextButton,text:prefix&label,browser:self,nativeControl:true,
+            formID:form.id,fieldID:field.id,viewFont:ROM_fontSystem12,
+            viewJustify:vjLeftH+vjCenterV,viewBounds:SetBounds(10,y,width-24,y+26),
+            buttonClickScript:func() begin
+              browser:CommitInputs(); browser.controller:Toggle(formID,fieldID); browser:Render();
+            end}); y:=y+32;
+        end;
+      end;
+      local buttonBounds:=SetBounds(10,y,Min(width-24,10+buttonWidth),y+20);
+      if inline then buttonBounds:=SetBounds(width-24-buttonWidth,buttonY,width-24,buttonY+20);
+      self:AddReader({_proto:protoTextButton,text:submitLabel,browser:self,formID:form.id,nativeControl:true,
+        viewFont:ROM_fontSystem12,viewBounds:buttonBounds,
+        buttonClickScript:func() begin browser:Submit(formID); end}); if not inline then y:=y+32;
+    y;
+  end,
+  RecoveryHint:func(doc) begin
+    if Length(doc.blocks)=0 then return nil;
+    if StrPos(doc.sourceURL,"#oboe-section=",0)<>nil then
+      return "Back returns to your place. Try again requests this section. If it expired, use Reload to restart the article.";
+    local reason:=doc.blocks[0].text;
+    if StrEqual(reason,"HTTP 503") or StrEqual(reason,"HTTP 502") or StrEqual(reason,"HTTP 504") then
+      return "The site is temporarily unavailable. Try again later.";
+    if StrEqual(reason,"HTTP 404") then return "This page could not be found. Check the address or go back.";
+    if StrEqual(reason,"HTTP 403") then return "This site declined the request. Other pages may still work.";
+    if StrEqual(reason,"HTTP 429") then return "The site has limited requests. Wait before trying again.";
+    if StrEqual(reason,"Page request deadline exceeded") then return "Check your network connection and try again.";
+    nil;
+  end,
+  HomeActions:func(y) begin
+    local left:=(width-304) div 2;
+    local setup:="Set up helper";
+    if StrLen(controller.transport.helperURL)>0 then setup:="Preferences";
+    self:AddReader({_proto:protoTextButton,browser:self,text:"Open address",viewFont:ROM_fontSystem10,
+      viewBounds:SetBounds(left,y,left+98,y+23),buttonClickScript:func() browser:OpenAddress()});
+    self:AddReader({_proto:protoTextButton,browser:self,text:"Bookmarks",viewFont:ROM_fontSystem10,
+      viewBounds:SetBounds(left+104,y,left+192,y+23),buttonClickScript:func() browser.bookmarkButton:ButtonClickScript()});
+    self:AddReader({_proto:protoTextButton,browser:self,text:setup,viewFont:ROM_fontSystem10,
+      viewBounds:SetBounds(left+198,y,left+296,y+23),buttonClickScript:func() browser:OpenHelperSettings()});
+    y+32;
+  end,
+  WelcomeArt:func() begin
+    local art:=OboeRaster:Decode(kOboeWelcome,width-8,120);
+    local x:=(width-8-art.width) div 2;
+    self:AddReader({viewClass:clView,viewFlags:vVisible,bitmap:art.bitmap,browser:self,
+      buttonClickScript:func() if browser.welcomeSound then browser.welcomeSound:PlayWelcome(),
+      viewBounds:SetBounds(x,0,x+art.width,art.height),ViewDrawScript:func() self:DrawShape(bitmap,nil)});
+    art.height+6;
+  end,
+  ImageBox:func(doc,w,h,y) begin
+    local x:=(width-8-w) div 2;
+    if Length(doc.blocks)=0 and Length(doc.forms)=0 and Length(doc.links)=0 then
+      y:=Max(0,(reader.viewBounds.bottom-reader.viewBounds.top-h) div 2);
+    SetBounds(x,y,x+w,y+h);
+  end,
+  textRuns:nil,textLayer:nil,
+  Render:func() begin
+    local renderStarted:=Ticks();
+    if preview then preview.shown:=nil;
+    self:ClearReader(); self.textRuns:=[];
+    if Stats()<kOboeLimits.heap_reserve then GC();
+    self:ClearSiteMenu();
+    self.pinnedMenuID:=nil; self.readerTop:=41; menuHost:Hide(); SetValue(reader,'viewBounds,SetBounds(4,41,width-4,height-28));
+    self.textLayer:=self:AddReader({_proto:OboeReadingTextLayer,browser:self,
+      viewBounds:SetBounds(0,0,width-8,reader.viewBounds.bottom-reader.viewBounds.top)});
+    local doc:=controller.document; local y:=4;
+    if kOboeWelcome and OboeURL:Exact(doc.canonicalURL,controller.homeURL) then y:=self:HomeActions(self:WelcomeArt());
+    if not OboeWire:Contains(["ok","redirected"],doc.status) and StrPos(doc.canonicalURL,"http://fixtures.local/",0)<>0 then begin
+      self:AddReader({_proto:protoTextButton,browser:self,nativeControl:true,text:"Try again",viewFont:ROM_fontSystem10,
+        viewBounds:SetBounds(8,y,95,y+23),buttonClickScript:func() browser.controller:RetryPage()});
+      self:AddReader({_proto:protoTextButton,browser:self,nativeControl:true,text:"Preferences",viewFont:ROM_fontSystem10,
+        viewBounds:SetBounds(104,y,204,y+23),buttonClickScript:func() browser:OpenHelperSettings()});
+      y:=y+32;
+      local hint:=self:RecoveryHint(doc); if hint then y:=self:AddText(hint,ROM_fontSystem12,y);
+    end;
+    self:RefreshArrows();
+    self.displayedMode:=doc.fetchMode;
+    SetValue(self.pageTitle,'text,self:ShortTitle(doc.title,pageTitle.viewBounds.right-pageTitle.viewBounds.left-4));
+    foreach block in doc.blocks do if pinnedMenuID=nil and StrEqual(block.kind,"menu") and OboeWire:Contains(block.styleHints,"mainNav") then begin
+      local labels:=[]; local addresses:=[];
+      foreach id in block.linkRefs do begin local link:=OboeWire:FindID(doc.links,id); if link then begin AddArraySlot(labels,link.label); AddArraySlot(addresses,link.href); end; end;
+      self.pinnedMenuID:=block.id;
+      local tabWidth:=layoutPrototype:Width("Site menu",ROM_fontSystem10Bold)+16;
+      menuHost:Show(); SetValue(menuHost,'viewBounds,SetBounds(4,41,4+tabWidth,61));
+       self.siteMenuView:=AddStepView(menuHost,{_proto:OboeSiteTab,text:"Site menu",browser:self,popup:labels,addresses:addresses,
+        viewBounds:SetBounds(0,0,tabWidth,20),PickActionScript:func(index) begin self:ResetAppearance(); browser:LinkTapped(addresses[index]); end});
+      AddDeferredSend(siteMenuView,'ResetAppearance,nil);
+    end;
+    if doc.selectedImage then begin
+      if pinnedMenuID then y:=26;
+      if not HasSlot(doc,'imageChoices) then begin
+        doc.imageChoices:=[doc.selectedImage];
+        if HasSlot(doc,'alternateImages) then foreach image in doc.alternateImages do AddArraySlot(doc.imageChoices,image);
+      end;
+      self.imagePending:=HasSlot(doc,'imageState) and StrEqual(doc.imageState,"loading");
+      if imagePending or (HasSlot(doc,'raster) and doc.raster) then begin
+        local raster:=doc.raster;
+        if imagePending then raster:={width:1,height:1,bitmap:nil};
+        local slotW:=1; local slotH:=1;
+        if not imagePending then begin
+          if not HasSlot(doc,'imageSlotWidth) then begin doc.imageSlotWidth:=raster.width; doc.imageSlotHeight:=raster.height; end;
+          slotW:=doc.imageSlotWidth; slotH:=doc.imageSlotHeight;
+        end;
+        self.imageView:=self:AddReader({viewClass:clView,viewFlags:vVisible+vClipping,bitmap:raster.bitmap,browser:self,imageMenu:true,
+          buttonClickScript:func() begin
+            if StrEqual(browser.controller.document.imageState,"error") then browser.controller:LoadImage()
+            else if HasSlot(browser.controller.document.selectedImage,'tapURL) then browser:LinkTapped(browser.controller.document.selectedImage.tapURL)
+            else browser:OpenImageMenu(self);
+          end,
+          viewBounds:self:ImageBox(doc,slotW,slotH,y),
+          ViewDrawScript:func() begin if bitmap then self:DrawShape(bitmap,nil); end});
+        if not imagePending then begin y:=imageView.viewBounds.bottom; if Length(doc.blocks)>0 then y:=y+6; end;
+      end;
+      if not imageView and StrLen(doc.selectedImage.alt)>0 and not StrEqual(doc.selectedImage.alt,"Image") then
+        y:=self:AddText(self:ShortTitle(doc.selectedImage.alt,width-30),ROM_fontSystem10,y);
+      if HasSlot(doc,'imageState) and StrEqual(doc.imageState,"deferred") then begin
+        y:=self:AddText(doc.imageMessage,ROM_fontSystem10,y);
+        self:AddReader({_proto:protoTextButton,text:"Load image",browser:self,
+          viewFont:ROM_fontSystem12,viewBounds:SetBounds(10,y,130,y+25),
+          buttonClickScript:func() begin browser:CommitInputs(); browser.controller:LoadImage(); end}); y:=y+32;
+      end;
+      if HasSlot(doc,'imageState) and StrEqual(doc.imageState,"error") then begin
+        self:AddReader({_proto:protoStaticText,text:"Image: "&SubStr(doc.imageMessage,0,Min(26,StrLen(doc.imageMessage))),viewFont:ROM_fontSystem10,
+          viewBounds:SetBounds(6,y,width-100,y+25),viewFormat:vfFrameBlack});
+        self:AddReader({_proto:protoTextButton,text:"Retry",browser:self,viewFont:ROM_fontSystem10,
+          viewBounds:SetBounds(width-92,y,width-24,y+25),buttonClickScript:func() browser.controller:LoadImage()}); y:=y+32;
+      end;
+    end;
+    if imagePending then self.bodyViews:=[];
+    local cache:=controller.cache; local saved:=nil; local topY:=y;
+    local eligible:=controller.position>=0 and not HasSlot(doc,'figures) and Length(doc.forms)=0 and
+       (not doc.selectedImage or (doc.raster and StrEqual(doc.imageState,"ready")));
+    if eligible and not controller.snapshotDirty then saved:=cache:FindItem(controller.entries[controller.position]);
+    local restored:=nil;
+    if saved and saved.plan and saved.plan.width=width and saved.plan.top=y and doc.fromCache then begin
+      y:=cache:Restore(self,saved.plan); restored:=true;
+      OboeDiagnostics:Log("OBOE_LAYOUT_HIT");
+    end else begin
+      if HasSlot(doc,'figures) then begin
+        if pinnedMenuID then y:=26;
+        y:=figures:Place(doc.figures,"",y);
+        if pinnedMenuID then y:=figures:Place(doc.figures,pinnedMenuID,y);
+      end;
+      foreach block in doc.blocks do if pinnedMenuID=nil or not StrEqual(block.id,pinnedMenuID) then begin
+        if StrEqual(block.kind,"form") then y:=self:AddForm(controller.wire:FindID(doc.forms,block.id),y)
+        else begin
+          if StrEqual(block.kind,"menu") or StrEqual(block.kind,"rule") then eligible:=nil;
+          y:=layoutPrototype:Render(self,block,doc.links,y);
+        end;
+        if HasSlot(doc,'figures) then y:=figures:Place(doc.figures,block.id,y);
+      end;
+      // Plan construction follows the first paint.
+    end;
+    local bodyBottom:=y;
+    foreach link in doc.links do if StrLen(link.blockID)=0 then begin eligible:=nil; y:=self:AddLink(link,y); end;
+    foreach form in doc.forms do if controller.wire:FindID(doc.blocks,form.id)=nil then y:=self:AddForm(form,y);
+    self.contentHeight:=y; SetValue(textLayer,'viewBounds,SetBounds(0,0,width-8,Max(y,reader.viewBounds.bottom-reader.viewBounds.top)));
+    self.inkView:=self:AddReader({_proto:OboeInkLayer,browser:self,viewBounds:SetBounds(0,0,width-8,Max(y,reader.viewBounds.bottom-reader.viewBounds.top))});
+    // Native editable fields must sit above the page ink catcher so the OS
+    // receives their original pen units and performs handwriting recognition.
+    foreach item in fieldViews do item.view:=self:AddReader(item.template);
+    if Length(fieldViews)>0 then SetKeyView(fieldViews[0].view,StrLen(fieldViews[0].view.text))
+    else if self:BrowserKeysActive() then SetKeyView(reader,0);
+    self:SetScroll(controller.scroll);
+    self:SetIdleStatus(); self:UpdateKeyboardButton();
+    reader:Dirty();
+    RefreshViews(); self:RecordPaint();
+    if metrics then metrics:Finish(self,Ticks()-renderStarted);
+    self:CachePaintedPage(doc,eligible,saved,restored,topY,bodyBottom);
+    OboeDiagnostics:Log("OBOE_NAV_SECONDS "&NumberStr(controller.generation)&" "&NumberStr(TimeInSeconds()-controller.startedSeconds));
+    if HasSlot(doc,'imageState) and StrEqual(doc.imageState,"loading") then begin
+      self:ShowProgress("Loading image..."); OboeDiagnostics:Log("OBOE_PAGE_TEXT_READY "&NumberStr(controller.generation));
+    end else begin self:CloseProgress(); self:RestoreBacklight(); OboeDiagnostics:Log("OBOE_DOCUMENT_READY "&NumberStr(controller.generation)); end;
+  end,
+  CachePaintedPage:func(doc,eligible,saved,restored,topY,bodyBottom) begin
+    local cache:=controller.cache;
+    // Serialization needs temporary storage even for a page we just painted.
+    if controller.snapshotDirty and Stats()<kOboeLimits.heap_reserve then GC();
+    if controller.position>=0 and controller.snapshotDirty then begin
+      local didSave:=controller.cache:Save(controller.entries[controller.position],doc);
+      controller.snapshotDirty:=not didSave;
+      if eligible and not controller.snapshotDirty then saved:=cache:FindItem(controller.entries[controller.position]);
+    end;
+    if eligible and saved and not restored and (Length(linkTemplates)>0 or bodyBottom-topY>400) then begin
+      if Stats()<kOboeLimits.layout_cache_headroom then GC();
+      if Stats()>=kOboeLimits.layout_cache_headroom then try saved.plan:=cache:Plan(self,topY,bodyBottom) onexception |evt| do begin saved.plan:=nil; OboeDiagnostics:Log("OBOE_LAYOUT_SKIP "&SymbolName(CurrentException().name)); end;
+    end;
+  end,
+  RecordPaint:func() begin
+    if metrics and metrics.current and metrics.current.id=controller.generation then begin
+      local m:=metrics.current; local elapsed:=Ticks()-m.start;
+      if not m.readable then m.readable:=elapsed;
+      if controller.document.raster and not m.painted then begin
+        m.painted:=elapsed;
+        OboeDiagnostics:Log("OBOE_IMAGE_PAINT "&NumberStr(elapsed));
+      end;
+    end;
+  end,
+  MoveBodyView:func(view,dy) begin
+    local b:=view.viewBounds;
+    SetValue(view,'viewBounds,SetBounds(b.left,b.top+dy,b.right,b.bottom+dy));
+  end,
+  // Offset the existing native fields, lines, hit regions and strokes once.
+  InsertImage:func() begin
+    local doc:=controller.document;
+    if not imagePending or not imageView or not bodyViews or not doc.raster then return nil;
+    local dy:=doc.raster.height+6; local top:=imageView.viewBounds.top;
+    local controls:=bodyViews; self.bodyViews:=nil; self.imagePending:=nil;
+    doc.imageSlotWidth:=doc.raster.width; doc.imageSlotHeight:=doc.raster.height;
+    SetValue(imageView,'viewBounds,self:ImageBox(doc,doc.imageSlotWidth,doc.imageSlotHeight,top));
+    if Length(doc.blocks)=0 and Length(doc.forms)=0 and Length(doc.links)=0 then dy:=imageView.viewBounds.bottom-4;
+    foreach view in controls do self:MoveBodyView(view,dy);
+    foreach run in textRuns do if IsFrame(run) then begin
+      for i:=1 to Length(run.lines)-1 by 2 do run.lines[i]:=run.lines[i]+dy;
+    end else begin run[3]:=run[3]+dy; run[5]:=run[5]+dy; end;
+    foreach view in linkViews do begin view.linkSource.liveView:=nil; RemoveStepView(reader,view); end;
+    self.linkViews:=[];
+    foreach item in linkTemplates do begin
+      local b:=item.viewBounds; item.viewBounds:=SetBounds(b.left,b.top+dy,b.right,b.bottom+dy);
+    end;
+    local entry:=controller.entries[controller.position];
+    if HasSlot(entry,'ink) then foreach pts in entry.ink.strokes do
+      for j:=0 to Length(pts)-2 by 2 do pts[j]:=pts[j]+dy;
+    self.contentHeight:=contentHeight+dy;
+    local bottom:=Max(contentHeight,reader.viewBounds.bottom-reader.viewBounds.top);
+    SetValue(textLayer,'viewBounds,SetBounds(0,0,width-8,bottom));
+    SetValue(inkView,'viewBounds,SetBounds(0,0,width-8,bottom));
+    self:SetScroll(controller.scroll); reader:Dirty();
+    OboeDiagnostics:Log("OBOE_IMAGE_INSERTED");
+    self:RenderImage();
+  end,
+  PreparingImage:func() begin
+    if imageView then begin imageView.bitmap:=nil; imageView:Dirty(); end;
+  end,
+  RenderImage:func() begin
+    if imageView=nil or imagePending then return nil;
+    local renderStarted:=Ticks();
+    local doc:=controller.document;
+    imageView.bitmap:=nil;
+    if doc.raster then imageView.bitmap:=doc.raster.bitmap;
+    imageView:Dirty();
+    self:CloseProgress(); self:SetIdleStatus(); self:RestoreBacklight(); self:UpdateKeyboardButton();
+    RefreshViews(); self:RecordPaint();
+    if metrics then metrics:Finish(self,Ticks()-renderStarted);
+    OboeDiagnostics:Log("OBOE_IMAGE_UPDATED "&NumberStr(controller.generation));
+    OboeDiagnostics:Log("OBOE_DOCUMENT_READY "&NumberStr(controller.generation)); true;
+  end,
+  ShortTitle:func(value,pixels) begin
+    local clean:=Clone(""); for i:=0 to Min(StrLen(value),pixels)-1 do begin
+      local ch:=value[i]; if Ord(ch)=10 or Ord(ch)=13 or Ord(ch)=9 then clean:=clean&" " else clean:=clean&SubStr(value,i,1);
+    end;
+    if StrLen(value)=StrLen(clean) and layoutPrototype:Width(clean,ROM_fontSystem10Bold)<=pixels then return clean;
+    local n:=0; local hi:=StrLen(clean);
+    while hi>n do begin
+      local mid:=(hi+n+1) div 2;
+      if layoutPrototype:Width(SubStr(clean,0,mid)&"...",ROM_fontSystem10Bold)>pixels then hi:=mid-1 else n:=mid;
+    end;
+    SubStr(clean,0,n)&"...";
+  end,
+  SetIdleStatus:func() begin
+    local doc:=controller.document; local text:="Direct";
+    if StrEqual(doc.fetchMode,"helper") then text:="Helper";
+    if StrPos(doc.sourceURL,"http://fixtures.local/",0)=0 then text:="Local";
+    if doc.fromCache then text:=text&" | Cached";
+    if doc.cacheMiss then text:=text&" | Cache miss";
+    if HasSlot(doc,'partial) and doc.partial then text:=text&" | Partial page";
+    if not OboeWire:Contains(["ok","redirected"],doc.status) then text:=text&" | Page unavailable";
+    if HasSlot(doc,'imageState) and StrEqual(doc.imageState,"error") then text:=text&" | Image unavailable";
+    SetValue(status,'text,text);
+  end,
+  OpenImageMenu:func(target) begin
+    local choices:=self:ImagePeers();
+    if Length(choices)<2 then begin
+      if controller.document.selectedImage and not OboeURL:Exact(controller.document.selectedImage.src,controller.document.canonicalURL) then self:Navigate(controller.document.selectedImage.src);
+      return nil;
+    end;
+    if bookmarks:Setting('tapSounds) then try Clicker() onexception |evt| do nil;
+    target.choices:=choices; target.popup:=[];
+    foreach image in target.choices do begin
+      local label:=image.alt; if StrLen(label)=0 then label:="Picture "&NumberStr(Length(target.popup)+1);
+      AddArraySlot(target.popup,SubStr(label,0,50));
+    end;
+    target.PickActionScript:=func(index) begin
+      if browser.imageView=self and browser.controller.document and choices[index]<>browser.controller.document.selectedImage then
+        browser.controller:ChooseImage(choices[index]);
+    end;
+    target:PopupMenu(target.popup,nil);
+    OboeDiagnostics:Log("OBOE_IMAGE_MENU_OPEN");
+  end,
+  ImagePeers:func() begin
+    local doc:=controller.document; local peers:=[];
+    if not doc.selectedImage or not HasSlot(doc,'imageChoices) then return peers;
+    local selected:=doc.selectedImage; local area:=selected.width*selected.height;
+    if area<=0 then return peers;
+    foreach image in doc.imageChoices do begin
+      local size:=image.width*image.height;
+      if size>0 and size*4>=area*3 and size*4<=area*5 then AddArraySlot(peers,image);
+    end;
+    peers;
+  end,
+  RefreshVisibleLinks:func() begin
+    if linkViews=nil or linkTemplates=nil then return nil;
+    local kept:=[]; foreach target in inkTargets do if not target.href then AddArraySlot(kept,target);
+    self.inkTargets:=kept;
+    local top:=controller.scroll-24; local bottom:=controller.scroll+reader.viewBounds.bottom-reader.viewBounds.top+24;
+    local visible:=[];
+    foreach view in linkViews do begin
+      if view.viewBounds.bottom<top or view.viewBounds.top>bottom then begin
+        view.linkSource.liveView:=nil; RemoveStepView(reader,view);
+      end else begin AddArraySlot(visible,view); AddArraySlot(inkTargets,view); end;
+    end;
+    self.linkViews:=visible;
+    foreach item in linkTemplates do if item.viewBounds.bottom>=top and item.viewBounds.top<=bottom and not item.liveView then begin
+      local view:=AddStepView(reader,item); AddArraySlot(inkTargets,view); view.linkSource:=item; item.liveView:=view;
+      AddArraySlot(linkViews,view);
+    end;
+  end,
+  PreviewTop:func() if pinnedMenuID then 4+kOboeLimits.preview_menu_inset else 4,
+  PreviewHeight:func() Min(kOboeLimits.preview_height,reader.viewBounds.bottom-reader.viewBounds.top-self:PreviewTop()-4),
+  ShowPreview:func(raster) begin
+    self:CommitInputs(); self:ClearReader(); reader:SetOrigin(0,0);
+    SetValue(pageTitle,'text,"Close preview");
+    local top:=self:PreviewTop();
+    self:AddReader({viewClass:clView,viewFlags:vVisible+vClipping,bitmap:raster.bitmap,
+      viewBounds:SetBounds(6,top,6+raster.width,top+raster.height),
+      ViewDrawScript:func() self:DrawShape(bitmap,nil)});
+
+    SetValue(self.status,'text,"Preview  |  Tap title to return"); reader:Dirty();
+  end,
+  SetScroll:func(value) begin
+    if controller.document=nil or (preview and preview.shown) then return nil;
+    local maximum:=contentHeight-(reader.viewBounds.bottom-reader.viewBounds.top);
+    if maximum<0 then maximum:=0;
+    if value<0 then value:=0; if value>maximum then value:=maximum;
+    controller.scroll:=value; self.readerOffset:=value; reader:SetOrigin(0,value); self:RefreshVisibleLinks();
+    if figures then figures:Schedule();
+  end,
+  ScrollBy:func(delta) begin self:SetScroll(controller.scroll+delta); end,
+  ViewScrollUpScript:func() self:ScrollBy(-(reader.viewBounds.bottom-reader.viewBounds.top-32)),
+  ViewScrollDownScript:func() begin
+    local top:=controller.scroll;
+    local target:=top+reader.viewBounds.bottom-reader.viewBounds.top-32;
+    local last:=Max(0,contentHeight-(reader.viewBounds.bottom-reader.viewBounds.top));
+    if top>=last and not (preview and preview.shown) and controller:ContinueReading() then return true;
+    target:=Min(target,last);
+    if figures then target:=figures:NextScreen(top,target);
+    if imageView and imageView.viewBounds.top>top and imageView.viewBounds.top<target and imageView.viewBounds.bottom>target then target:=imageView.viewBounds.top;
+    self:SetScroll(target);
+  end,
+  overviewBottom:nil,overviewGeneration:-1,overviewSerial:0,overviewSavedStatus:"",
+  ViewOverviewScript:func() begin
+    if controller.document=nil or (preview and preview.shown) then return nil;
+    if overviewGeneration<>controller.generation then begin self.overviewBottom:=nil; self.overviewGeneration:=controller.generation; end;
+    local saved:=status.text;
+    if StrPos(saved,"Going to ",0)=0 then saved:=overviewSavedStatus else self.overviewSavedStatus:=saved;
+    local message:="Going to top; tap again for bottom";
+    local bottom:=overviewBottom; local maximum:=Max(0,contentHeight-(reader.viewBounds.bottom-reader.viewBounds.top));
+    if controller.scroll<=0 then bottom:=true else if controller.scroll>=maximum then bottom:=nil;
+    if bottom then begin self:SetScroll(contentHeight); message:="Going to bottom; tap again for top"; end
+    else self:SetScroll(0);
+    self.overviewBottom:=not bottom; self.overviewSerial:=overviewSerial+1;
+    SetValue(status,'text,message);
+    OboeTimers:Arm(self,'overviewTimer,'RestoreOverviewStatus,[overviewSerial,controller.generation,message,saved],4000);
+  end,
+  RestoreOverviewStatus:func(serial,generation,message,saved) begin
+    if serial=overviewSerial and generation=controller.generation and StrEqual(status.text,message) then SetValue(status,'text,saved);
+  end,
+  Submit:func(formID) begin
+    try begin self:CommitInputs(); local url:=controller:FormURL(formID); self:CloseKeyboards(); self:Navigate(url); end
+    onexception |evt| do self:ReportError();
+  end,
+  OpenAddress:func() begin
+    local slip:=BuildContext(self.addressTemplate);
+    slip.browser:=self; slip:Open();
+    SetValue(slip.entry,'text,Clone(controller.document.canonicalURL));
+    slip.mode:=controller.transport.mode; slip:UpdateMode();
+    self.addressSlip:=slip; slip:FocusEnd();
+  end,
+  OpenBookmarkEditor:func(index) begin
+    local slip:=BuildContext(self.bookmarkTemplate); slip.browser:=self; slip:Open();
+    self.bookmarkSlip:=slip;
+    if index=nil then slip:NewBookmark() else slip:SelectBookmark(index);
+    slip:FocusEnd();
+  end,
+  CountDocument:func(doc,id,imageOnly) begin
+    if doc.fromCache or StrPos(doc.sourceURL,"http://fixtures.local/",0)=0 or HasSlot(doc,'inboxItem) or
+       not OboeWire:Contains(["ok","redirected"],doc.status) then return nil;
+    local entry:=controller.entries[controller.position];
+    if not imageOnly and not entry.countedPage then begin entry.countedPage:=true; usage.pages:=usage.pages+1; self.usageDirty:=usageDirty+1; end;
+    if HasSlot(doc,'raster) and doc.raster and countedImage<>id then begin
+      self.countedImage:=id; usage.images:=usage.images+1; self.usageDirty:=usageDirty+1;
+    end;
+    if usageDirty>=16 then self:FlushUsage();
+  end,
+  FlushUsage:func() begin
+    if usageDirty>0 then try begin bookmarks:SaveUsage(usage); self.usageDirty:=0; end
+      onexception |evt| do nil;
+  end,
+  ShowAbout:func() begin GC(); self:ShowInformation("About Oboe",""); end,
+  PageInfoText:func() begin
+    local doc:=controller.document; local via:="Newton (direct HTTP)";
+    if StrEqual(doc.fetchMode,"helper") then via:="PC helper";
+    if StrPos(doc.sourceURL,"http://fixtures.local/",0)=0 then via:="Built-in demonstration";
+    if doc.cacheMiss then via:="History snapshot unavailable"
+    else if doc.fromCache then via:=via&" (session cache)";
+    local status:="Loaded successfully";
+    if StrEqual(doc.status,"redirected") then status:="Loaded after a redirect"
+    else if StrEqual(doc.status,"notFound") then status:="Page not found"
+    else if not StrEqual(doc.status,"ok") then status:="Page could not be fully loaded";
+    local text:="Address: "&doc.canonicalURL&"\r\rPage loaded by: "&via&"\r"&status;
+    if not controller.transport.urls:Exact(doc.sourceURL,doc.canonicalURL) then text:=text&"\rRequested: "&doc.sourceURL;
+    local characters:=0; foreach block in doc.blocks do characters:=characters+StrLen(block.text);
+    text:=text&"\r\r"&NumberStr(characters)&" text characters\r"&NumberStr(Length(doc.links))&" links, "&NumberStr(Length(doc.forms))&" forms";
+    if HasSlot(doc,'receivedBytes) then text:=text&"\rPage received: "&NumberStr(doc.receivedBytes)&" bytes";
+    if doc.fromCache then text:=text&"\rCache read: "&metrics:MS(doc.cacheTicks)
+    else if HasSlot(doc,'loadSeconds) then text:=text&"\rPage load: about "&NumberStr(doc.loadSeconds)&" seconds";
+    if doc.selectedImage then begin
+      local image:="Not displayed";
+      if HasSlot(doc,'raster) and doc.raster then begin
+        image:=NumberStr(doc.raster.width)&" x "&NumberStr(doc.raster.height)&", 16 greys";
+        if HasSlot(doc,'imageHelper) and doc.imageHelper then image:=image&" (PC helper)" else image:=image&" (Newton)";
+      end;
+      text:=text&"\rImage: "&image;
+      if HasSlot(doc,'imageBytes) then text:=text&"\rImage received: "&NumberStr(doc.imageBytes)&" bytes";
+    end;
+    if metrics and metrics.current and metrics.current.id=controller.generation then begin
+      local m:=metrics.current;
+      if m.readable then text:=text&"\rText visible: "&metrics:MS(m.readable);
+      if m.lookup<>nil then text:=text&"\rLookup "&metrics:MS(m.lookup)&"  Connect "&metrics:MS(m.connect);
+      if m.headers<>nil then begin
+        text:=text&"\rFirst byte "&metrics:MS(m.first)&"  Headers "&metrics:MS(m.headers);
+        text:=text&"\rPage body: "&metrics:MS(m.transfer);
+      end;
+      if m.decode<>nil then text:=text&"\rDecode: "&metrics:MS(m.decode);
+      if m.firstRender<>nil then text:=text&"\rFirst render: "&metrics:MS(m.firstRender);
+      if m.painted then begin
+        text:=text&"\rImage ready: "&metrics:MS(m.painted);
+        if m.arrival then text:=text&"\rLast byte to display: "&metrics:MS(m.painted-m.arrival);
+      end;
+    end;
+    if preview and preview.shown then text:=text&"\rSnapshot shown: PC helper";
+    text;
+  end,
+  CanPreview:func() begin
+    local t:=controller.transport;
+    if not controller.document or StrLen(t.helperURL)=0 then return nil;
+    try return not t.urls:IsLocal(controller.document.canonicalURL) onexception |evt| do return nil;
+  end,
+  ShowDetails:func() begin if controller.document then self:ShowInformation("Page info",self:PageInfoText()); end,
+  ShowInformation:func(label,text) begin
+    if informationSlip then informationSlip:Close();
+    local slip:=BuildContext(self.informationTemplate); slip.browser:=self; slip.label:=label; slip.body:=text; slip:Open(); self.informationSlip:=slip;
+  end,
+};
+mainView.nav := {
+  viewClass:clView,viewFlags:vVisible,viewBounds:{left:197,top:19,right:312,bottom:39},
+  ViewSetupFormScript:func() begin self:Parent().nav:=self; self.viewBounds:=SetBounds(width-113,18,width-8,36); end,
+  stepChildren:[
+    {_proto:OboeHistoryButton,direction:-1,strokes:[[2,7,12,7],[2,7,7,2],[2,7,7,12]],
+      viewBounds:{left:0,top:0,right:17,bottom:17}},
+    {_proto:OboeHistoryButton,direction:1,strokes:[[2,7,12,7],[12,7,7,2],[12,7,7,12]],
+      viewBounds:{left:22,top:0,right:39,bottom:17}},
+    {_proto:OboeIconButton,strokes:[[11,3,5,3],[5,3,2,6],[2,6,2,10],[2,10,5,13],[5,13,10,13],[10,13,13,10],[11,3,8,0],[11,3,8,6]],
+      viewBounds:{left:44,top:0,right:61,bottom:17},
+      ViewClickScript:func(unit) begin
+        if bookmarks:Setting('tapSounds) then try Clicker() onexception |evt| do nil;
+        SetValue(self,'viewFillPattern,PackRGB(43690,43690,43690)); SetValue(self,'viewFormat,vfFillCustom); RefreshViews();
+        local start:=Ticks(); while not StrokeDone(unit) do Sleep(1);
+        SetValue(self,'viewFormat,vfNone);
+        if Ticks()-start>=45 and controller.document then base:OpenModeMenu(controller.document.canonicalURL,true,self)
+        else controller:Reload(); true;
+      end,
+      buttonClickScript:func() controller:Reload()},
+    {_proto:OboeIconButton,strokes:[[2,12,3,8],[3,8,10,1],[10,1,13,4],[13,4,6,11],[6,11,2,12],[3,8,6,11],[9,2,12,5],[1,14,14,14]],
+      viewBounds:{left:66,top:0,right:83,bottom:17},buttonClickScript:func() base:OpenAddress()},
+    {_proto:OboeIconButton,strokes:[[0,7,7,1],[7,1,14,7],[3,5,3,13],[3,13,11,13],[11,13,11,5],[6,13,6,9],[6,9,8,9],[8,9,8,13]],
+      viewBounds:{left:88,top:0,right:105,bottom:17},buttonClickScript:func() base:Navigate(controller.homeURL)},
+  ],
+};
+mainView.heading := {
+  viewClass:clView,viewFlags:vVisible,viewBounds:{left:7,top:1,right:312,bottom:18},
+  ViewSetupFormScript:func() begin self:Parent().heading:=self; self.viewBounds:=SetBounds(7,1,width-8,18); end,
+  ViewDrawScript:func() self:DrawShape(MakeLine(38,6,width-16,6),{penSize:1}),
+  stepChildren:[{_proto:protoStaticText,text:kAppLabel,viewFont:ROM_fontSystem10Bold,
+    viewBounds:{left:0,top:0,right:34,bottom:17}}],
+};
+mainView.pageTitle := {_proto:protoTextButton,visits:nil,
+      ShowVisits:func() begin
+        local menu:=[]; self.visits:=[];
+        for i:=Length(controller.entries)-1 to 0 by -1 do begin
+          local entry:=controller.entries[i]; local label:=entry.url;
+          if HasSlot(entry,'title) and IsString(entry.title) and StrLen(entry.title)>0 then label:=entry.title;
+          label:=base:ShortTitle(label,236);
+          if i=controller.position then AddArraySlot(menu,{item:label&" (here)",pickable:nil}) else AddArraySlot(menu,label);
+          AddArraySlot(visits,entry);
+        end;
+        self.popup:=menu; self:PopupMenu(menu,nil);
+      end,
+      PickActionScript:func(index) begin
+        if self.visits then begin
+          local saved:=visits; self.visits:=nil; self.popup:=nil;
+          if index>=0 and index<Length(saved) then for i:=0 to Length(controller.entries)-1 do
+            if controller.entries[i]=saved[index] then return controller:GoHistory(i);
+        end else inherited:?PickActionScript(index);
+      end,
+  viewFormat:vfNone,viewJustify:vjLeftH+vjCenterV,buttonClickScript:func() if preview.shown then preview:Toggle() else base:ShowDetails(),declareSelf:'pageTitle,text:"Oboe",viewFont:ROM_fontSystem10Bold,
+  viewBounds:{left:8,top:21,right:192,bottom:39},
+  ViewSetupFormScript:func() begin self:Parent().pageTitle:=self; self.viewBounds:=SetBounds(8,20,width-139,38); end};
+mainView.menuHost := {initialized:nil,viewClass:clView,viewFlags:vVisible+vClipping,viewFormat:vfNone,stepChildren:[],viewBounds:{left:4,top:41,right:110,bottom:61},
+  ViewSetupFormScript:func() begin self:Parent().menuHost:=self; if not initialized then begin self.stepChildren:=[]; self.initialized:=true; end; self.viewBounds:=SetBounds(4,41,110,61); end};
+mainView.reader := {
+  textFlags:vSingleKeystrokes+32768,
+  ViewKeyDownScript:func(ch,flags) self:Parent():ReaderKey(ch,flags),
+  ViewKeyRepeatScript:func(ch,flags) if Ord(ch)=30 or Ord(ch)=31 then self:Parent():ReaderKey(ch,flags),
+  initialized:nil,viewClass:clView,declareSelf:'reader,viewFlags:vVisible+vClipping,viewFormat:vfFillWhite,
+  viewBounds:{left:4,top:76,right:316,bottom:359},stepChildren:[],
+  ViewSetupFormScript:func() begin
+    self:Parent().reader:=self; self.viewBounds:=SetBounds(4,readerTop,width-4,height-28); if not initialized then begin self.stepChildren:=[]; self.initialized:=true; end;
+  end,
+};
+mainView.footer := {
+  viewClass:clView,viewFlags:vVisible,viewFormat:vfNone,viewBounds:{left:6,top:365,right:312,bottom:390},
+  ViewSetupFormScript:func() begin self:Parent().footer:=self; self.viewBounds:=SetBounds(7,height-24,width-3,height-2); end,
+  stepChildren:[
+    {_proto:protoStaticText,declareSelf:'status,text:"Ready",viewFont:ROM_fontSystem10,viewBounds:{left:0,top:4,right:230,bottom:22},
+      ViewSetupFormScript:func() begin self:Parent():Parent().status:=self; end},
+    {_proto:OboeIconButton,strokes:[[4,1,10,1],[10,1,13,7],[13,7,10,13],[10,13,4,13],[4,13,1,7],[1,7,4,1]],
+      ViewSetupFormScript:func() begin
+        self.icon:=MakeBitmap(13,13,{depth:4});
+        DrawIntoBitmap(MakePolygon([4,1,9,1,12,4,12,9,9,12,4,12,1,9,1,4,4,1]),{penSize:1,fillPattern:PackRGB(39321,39321,39321)},self.icon);
+        self:Parent():Parent().stopButton:=self; self.viewBounds:=SetBounds(width-79,1,width-62,18); end,
+      ViewSetupDoneScript:func() self:Hide(),
+      buttonClickScript:func() base:StopLoading()},
+    {_proto:protoSmallKeyboardButton,defaultKeyboard:'alphaKeyboard,
+      ViewSetupFormScript:func() begin self:Parent():Parent().keyboardButton:=self; local edge:=width-62; if base.operation then edge:=width-86; self.viewBounds:=SetBounds(edge-17,1,edge,18); end,
+      ViewSetupDoneScript:func() self:Hide()},
+    {_proto:protoInfoButton,viewJustify:vjCenterH+vjCenterV,
+      ViewSetupFormScript:func() begin self:Parent():Parent().infoButton:=self; self.viewBounds:=SetBounds(width-55,1,width-38,18); end,
+      GenInfoAuxItems:func() begin
+        local menu:=["About Oboe...",'pickSeparator,"Preferences",'pickSeparator,"Page info...",'pickSeparator,"Check for updates..."];
+        if Length(controller.entries)>1 then AddArraySlot(menu,"History...") else AddArraySlot(menu,{item:"History...",pickable:nil});
+        if controller.document and not base.operation then begin
+          AddArraySlot(menu,'pickSeparator); AddArraySlot(menu,"Copy page text");
+          if StrPos(controller.document.canonicalURL,"http://fixtures.local/",0)<>0 then AddArraySlot(menu,"Copy address");
+        end;
+        menu;
+      end,
+      DoInfoAux:func(items,index) begin
+        if index=0 then base:ShowAbout() else if index=2 then base:OpenHelperSettings() else if index=4 then base:ShowDetails()
+        else if index=6 then base.updates:Open()
+        else if index=7 then AddDeferredSend(base.pageTitle,'ShowVisits,nil)
+        else if index=9 or index=10 then base:CopyReading(index=10);
+      end},
+    {_proto:protoCloseBox,viewJustify:vjLeftH+vjTopV,
+      ViewSetupFormScript:func() self.viewBounds:=SetBounds(width-26,3,width-10,19)},
+  ],
+};
+// Shared native URL editing controls used by address entry and bookmarks.
+OboeAddressTools := {
+  viewClass:clView,viewFlags:vVisible,viewBounds:{left:10,top:70,right:278,bottom:92},
+  stepChildren:[
+    {_proto:protoTextButton,text:"http://",viewFont:ROM_fontSystem10,viewBounds:{left:0,top:0,right:49,bottom:21},buttonClickScript:func() self:Parent():Parent():SetScheme("http://")},
+    {_proto:protoTextButton,text:"https://",viewFont:ROM_fontSystem10,viewBounds:{left:54,top:0,right:108,bottom:21},buttonClickScript:func() self:Parent():Parent():SetScheme("https://")},
+    {_proto:protoTextButton,text:"Clear",viewFont:ROM_fontSystem10,viewBounds:{left:113,top:0,right:154,bottom:21},buttonClickScript:func() self:Parent():Parent():ClearAddress()},
+    {_proto:protoPopupButton,text:"Suffix",popup:[".com",".net",".edu",".org"],viewFont:ROM_fontSystem10,viewJustify:vjCenterH+vjCenterV,
+      viewBounds:{left:159,top:0,right:230,bottom:21},PickActionScript:func(index) self:Parent():Parent():AddSuffix([".com",".net",".edu",".org"][index])},
+    {_proto:protoKeyboardButton,defaultKeyboard:'alphaKeyboard,viewBounds:{left:236,top:0,right:267,bottom:21}},
+  ],
+};
+mainView.addressTemplate := {
+  _proto:protoFloatNGo,title:"Open address",browser:nil,mode:"auto",modeText:nil,
+  ReorientToScreen:ROM_DefRotateFunc,
+  ViewSetupFormScript:func() begin local p:=GetAppParams(); local top:=Max(0,Min(75,p.appAreaHeight-184)); self.viewBounds:=SetBounds(3,top,291,top+184); end,
+  helperText:nil,probe:nil,closed:nil,schemeSelection:"http",
+  FocusEnd:func() SetKeyView(entry,StrLen(entry.text)),
+  Keyboard:func() begin self:FocusEnd(); OpenKeyPadFor(entry); end,
+  AddSuffix:func(suffix) begin SetValue(entry,'text,browser.controller.transport.urls:AddSuffix(entry.text,suffix)); self:FocusEnd(); end,
+  ViewQuitScript:func() begin self.closed:=true; OboeTimers:Cancel(self,'probeTimer); if probe and not probe.done then probe:Cancel(); if browser.addressSlip=self then browser.addressSlip:=nil; end,
+  SetScheme:func(scheme) begin
+    local urls:=browser.controller.transport.urls;
+    local value:=urls:Trim(entry.text); local lower:=urls:Lower(value);
+    if StrPos(lower,"https://",0)=0 then value:=SubStr(value,8,StrLen(value)-8)
+    else if StrPos(lower,"http://",0)=0 then value:=SubStr(value,7,StrLen(value)-7);
+    SetValue(entry,'text,scheme&value); self:FocusEnd(); self.schemeSelection:=scheme;
+    if StrEqual(scheme,"https://") then begin
+      SetValue(helperText,'text,"HTTPS requires the PC helper."); self:CheckHelper();
+    end else SetValue(helperText,'text,"HTTP can browse directly.");
+  end,
+  CheckHelper:func() begin
+    if closed or not StrEqual(schemeSelection,"https://") then return nil;
+    local transport:=browser.controller.transport;
+    if StrLen(transport.helperURL)=0 then begin
+      SetValue(helperText,'text,"HTTPS requires helper: not configured."); return nil;
+    end;
+    if probe and not probe.done then begin
+      SetValue(helperText,'text,"HTTPS needs helper; checking connection..."); return nil;
+    end;
+    if transport.active and not transport.active.done then begin
+      SetValue(helperText,'text,"HTTPS needs helper; waiting for page.");
+      OboeTimers:Arm(self,'probeTimer,'CheckHelper,nil,1000); return nil;
+    end;
+    SetValue(helperText,'text,"HTTPS needs helper; checking connection...");
+    self.probe:={_proto:transport.driverPrototype,limits:Clone(transport.driverPrototype.limits)};
+    probe.limits.request_seconds:=kOboeLimits.helper_check_seconds; transport.active:=probe;
+    browser.helperCheckSerial:=browser.helperCheckSerial+1;
+    local address:=transport.helperURL;
+    while StrLen(address)>0 and address[StrLen(address)-1]=$/ do address:=SubStr(address,0,StrLen(address)-1);
+    probe:Get(address&"/health",browser.helperCheckSerial,self,1024);
+  end,
+  HTTPComplete:func(response,id) begin
+    OboeDiagnostics:Log("OBOE_HELPER_CHECK_DONE "&NumberStr(id));
+    if closed then begin browser.controller.transport:BeginPending(); return nil; end;
+    browser.controller.transport:NoteHelperResponse(response);
+    local connected:=nil;
+    try begin
+      if response.error=nil and response.status=200 then begin
+        local value:=probe:Text(response.body,response.contentType);
+        connected:=StrPos(value,"oboe-helper",0)<>nil and StrPos(value,"\"ok\": true",0)<>nil;
+      end;
+    end onexception |evt| do nil;
+    local message:="HTTPS requires helper: unavailable.";
+    if connected then message:="HTTPS requires helper: connected now.";
+    if StrEqual(schemeSelection,"https://") then SetValue(helperText,'text,message);
+    browser.controller.transport:BeginPending();
+  end,
+  ClearAddress:func() begin
+    local value:=browser.controller.transport.urls:Lower(entry.text); local scheme:="http://";
+    if StrPos(value,"https://",0)=0 then scheme:="https://";
+    SetValue(entry,'text,scheme); self:FocusEnd(); self.schemeSelection:=scheme;
+  end,
+  Go:func() begin
+    if closed then return nil;
+    local url:=browser.controller.transport.urls:CleanInput(entry.text);
+    if StrEqual(url,"http://") or StrEqual(url,"https://") or StrLen(url)=0 then begin SetValue(helperText,'text,"Enter a website address first."); return nil; end;
+    browser.controller.transport.mode:=mode; browser:CloseKeyboards(); self:Close(); browser:Navigate(url);
+  end,
+  UpdateMode:func() begin
+    local text:="Auto"; if StrEqual(mode,"direct") then text:="Direct" else if StrEqual(mode,"helper") then text:="Via helper";
+    SetValue(modeText,'text,text);
+  end,
+  CycleMode:func() begin
+    if StrEqual(mode,"auto") then self.mode:="direct"
+    else if StrEqual(mode,"direct") then self.mode:="helper" else self.mode:="auto";
+    self:UpdateMode();
+  end,
+  viewBounds:{left:0,top:75,right:300,bottom:283},
+  stepChildren:[
+    {_proto:protoStaticText,text:"Open address",viewFont:ROM_fontSystem12Bold,viewBounds:{left:10,top:13,right:270,bottom:31}},
+    {_proto:protoInputLine,declareSelf:'entry,text:"",viewFont:ROM_fontSystem12,
+      textFlags:vSingleKeystrokes,viewBounds:{left:10,top:35,right:278,bottom:65},
+      ViewSetupFormScript:func() self:Parent().entry:=self,
+      ViewKeyDownScript:func(ch,flags) begin
+        if Ord(ch)=27 then begin AddDeferredSend(self:Parent(),'Close,nil); return true; end;
+        if Ord(ch)=13 or Ord(ch)=3 then begin AddDeferredSend(self:Parent(),'Go,nil); return true; end;
+        inherited:?ViewKeyDownScript(ch,flags);
+      end},
+    {_proto:OboeAddressTools,viewBounds:{left:10,top:70,right:278,bottom:92}},
+    {_proto:@164,text:"Private",viewFont:ROM_fontSystem10,viewValue:nil,
+      viewBounds:{left:210,top:141,right:278,bottom:163},
+      ValueChanged:func() begin
+        if viewValue then SetValue(self,'viewValue,nil);
+        SetValue(self:Parent().helperText,'text,"Private browsing is planned; not active yet.");
+      end},
+    {_proto:protoStaticText,text:"HTTP direct; HTTPS requires the helper.",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,
+      viewBounds:{left:10,top:138,right:203,bottom:174},
+      ViewSetupFormScript:func() self:Parent().helperText:=self},
+    {_proto:protoStaticText,text:"Browsing:",viewFont:ROM_fontSystem10,
+      viewBounds:{left:10,top:105,right:76,bottom:126}},
+    {_proto:protoPopupButton,text:"Auto",popup:["Auto","Direct","Via helper"],viewFont:ROM_fontSystem10,
+      viewJustify:vjCenterH+vjCenterV,viewBounds:{left:80,top:102,right:188,bottom:125},
+      ViewSetupFormScript:func() self:Parent().modeText:=self,
+      PickActionScript:func(index) begin
+        self:Parent().mode:=["auto","direct","helper"][index]; self:Parent():UpdateMode(); inherited:PickActionScript(index);
+      end},
+    {_proto:protoTextButton,text:"Go",viewFont:ROM_fontSystem12Bold,
+      viewBounds:{left:236,top:102,right:278,bottom:125},buttonClickScript:func() self:Parent():Go()},
+  ],
+};
+
+mainView.topChrome := {_proto:OboeChrome,viewBounds:{left:0,top:0,right:320,bottom:43},
+  ViewSetupFormScript:func() begin self:Parent().topChrome:=self; self.viewBounds:=SetBounds(0,0,width,41); end};
+mainView.titleChrome := {_proto:OboeChrome,shade:68,viewBounds:{left:0,top:0,right:320,bottom:14},
+  ViewSetupFormScript:func() begin self:Parent().titleChrome:=self; self.viewBounds:=SetBounds(0,0,width,14); end};
+mainView.bottomChrome := {_proto:OboeChrome,viewBounds:{left:0,top:400,right:320,bottom:434},
+  ViewDrawScript:func() begin
+    inherited:ViewDrawScript();
+    local edge:=(viewBounds.right-viewBounds.left)*progress div 100;
+    if edge>0 then begin self:DrawShape(MakeRect(0,0,edge,viewBounds.bottom-viewBounds.top),
+      {penSize:0,fillPattern:PackRGB(52428,52428,52428)});
+      // Clip diagonal bands at the moving fill edge, including a partial first band.
+      local x:=pulsePhase-48; local h:=viewBounds.bottom-viewBounds.top;
+      local stripe:={penSize:0,fillPattern:PackRGB(34952,34952,34952)};
+      while x<edge do begin
+        if x+28>0 then begin
+          local a:=Max(0,Min(edge,x+16)); local b:=Max(0,Min(edge,x+28));
+          local c:=Max(0,Min(edge,x+12)); local d:=Max(0,x);
+          local r:=Max(0,Min(h,(x+28-edge)*h div 16));
+          local l:=Max(0,Min(h,(x+16)*h div 16));
+          self:DrawShape(MakePolygon([a,0,b,0,b,r,c,h,d,h,d,l,a,0]),stripe);
+        end;
+        x:=x+24;
+      end;
+    end;
+  end,
+  ViewSetupFormScript:func() begin self:Parent().bottomChrome:=self; self.viewBounds:=SetBounds(0,height-28,width,height); end};
+mainView.bookmarkButton := {_proto:OboeIconButton,strokes:[[3,1,11,1],[11,1,11,13],[11,13,7,10],[7,10,3,13],[3,13,3,1]],
+  menuActions:nil,
+  viewJustify:vjCenterH+vjCenterV,viewBounds:{left:173,top:21,right:190,bottom:36},
+  ViewSetupFormScript:func() begin inherited:ViewSetupFormScript(); self:Parent().bookmarkButton:=self; self.viewBounds:=SetBounds(width-135,18,width-118,35); end,
+  BuildBookmarkMenu:func() begin
+    local menu:=["Bookmark this page", "Edit bookmarks",'pickSeparator];
+    local actions:=['savePage,'edit,nil];
+    local doc:=base.controller.document;
+    local saved:=base.bookmarks:SavedItems();
+    if doc then foreach item in saved do if base.bookmarks.urls:Exact(item.url,doc.canonicalURL) then
+      menu[0]:="Edit this bookmark";
+    local personal:=[];
+    foreach item in saved do begin
+      item.matchGroup:=base.bookmarks:StarterGroup(item);
+      if not item.matchGroup then AddArraySlot(personal,item);
+    end;
+    if Length(personal)>0 then self:AddBookmarkSection(menu,actions,"MY BOOKMARKS",personal,nil);
+    foreach group in ["Explore","Newton & retro","News & space","World news","Reading"] do begin
+      local items:=base.bookmarks:StarterItems(group);
+      foreach item in saved do if item.matchGroup and StrEqual(item.matchGroup,group) then begin
+        item.menuTitle:=item.title; AddArraySlot(items,item);
+      end;
+      if Length(items)>0 then begin
+        if Length(menu)>3 then begin AddArraySlot(menu,'pickSeparator); AddArraySlot(actions,nil); end;
+        self:AddBookmarkSection(menu,actions,group,items,true);
+      end;
+    end;
+    if StrEqual(base.controller.transport.mode,"direct") or StrLen(base.controller.transport.helperURL)=0 then begin
+      AddArraySlot(menu,{item:"* Needs HTTPS helper",pickable:nil}); AddArraySlot(actions,nil);
+    end;
+    self.menuActions:=actions; self.popup:=menu; menu;
+  end,
+  AddBookmarkSection:func(menu,actions,heading,items,starter) begin
+    local direct:=StrEqual(base.controller.transport.mode,"direct") or StrLen(base.controller.transport.helperURL)=0;
+    if StrEqual(heading,"Explore") then heading:="EXPLORE";
+    if StrEqual(heading,"Newton & retro") then heading:="NEWTON & RETRO";
+    if StrEqual(heading,"News & space") then heading:="NEWS & SPACE";
+    if StrEqual(heading,"World news") then heading:="WORLD NEWS";
+    if StrEqual(heading,"Reading") then heading:="READING";
+    AddArraySlot(menu,{item:heading,pickable:nil}); AddArraySlot(actions,nil);
+    foreach item in items do begin
+      local title:=item.title; if starter then title:=item.menuTitle;
+      if direct and StrPos(item.url,"https://",0)=0 then title:="* "&title;
+      AddArraySlot(menu,base:ShortTitle(title,243)); AddArraySlot(actions,item);
+    end;
+  end,
+  ButtonClickScript:func() begin
+    self:PopupMenu(self:BuildBookmarkMenu(),nil); OboeDiagnostics:Log("OBOE_BOOKMARK_MENU_OPEN");
+  end,
+  PickActionScript:func(index) begin
+    if index<0 or index>=Length(menuActions) then return nil;
+    local action:=menuActions[index];
+    if action='savePage then base:BookmarkCurrentPage()
+    else if action='edit then base:OpenBookmarkManager()
+    else if IsFrame(action) then AddDeferredSend(base,'Navigate,[Clone(action.url)]);
+  end,
+};
+mainView.BookmarkCurrentPage := func() begin
+  local doc:=controller.document; local index:=nil;
+  if doc then foreach item in bookmarks:SavedItems() do
+    if bookmarks.urls:Exact(item.url,doc.canonicalURL) then index:=item.savedIndex;
+  self:OpenBookmarkEditor(index);
+end;
+mainView.OpenBookmarkManager := func() begin
+  local items:=bookmarks:Items(); self:OpenBookmarkEditor(nil);
+  if Length(items)>0 then begin
+    local selected:=0;
+    if controller.document then for i:=0 to Length(items)-1 do
+      if controller.transport.urls:Exact(items[i].url,controller.document.canonicalURL) then selected:=i;
+    bookmarkSlip:SelectBookmark(selected);
+  end;
+end;
+mainView.bookmarkTemplate := {
+  _proto:protoFloatNGo,title:"Edit bookmarks",
+  _keyCommands:[{char:$s,modifiers:33554432,keyMessage:'OboeSave,name:"Save bookmark",category:"Oboe"}],
+  OboeSave:func(key) self:SaveBookmark(),
+  browser:nil,index:nil,defaultURL:nil,entry:nil,
+  ViewQuitScript:func() begin if browser.bookmarkSlip=self then browser.bookmarkSlip:=nil; end,
+  ViewSetupFormScript:func() begin local p:=GetAppParams(); local top:=Max(0,Min(40,p.appAreaHeight-268)); self.viewBounds:=SetBounds(3,top,291,top+268); end,
+  viewBounds:{left:0,top:40,right:300,bottom:308},
+  FocusEnd:func() SetKeyView(entry,StrLen(entry.text)),
+  SetScheme:func(scheme) begin
+    local value:=browser.controller.transport.urls:CleanInput(entry.text);
+    if StrPos(value,"https://",0)=0 then value:=SubStr(value,8,StrLen(value)-8)
+    else if StrPos(value,"http://",0)=0 then value:=SubStr(value,7,StrLen(value)-7);
+    SetValue(entry,'text,scheme&value); self:FocusEnd();
+  end,
+  ClearAddress:func() begin
+    local scheme:="http://"; if StrPos(browser.controller.transport.urls:Lower(entry.text),"https://",0)=0 then scheme:="https://";
+    SetValue(entry,'text,scheme); self:FocusEnd();
+  end,
+  AddSuffix:func(suffix) begin SetValue(entry,'text,browser.controller.transport.urls:AddSuffix(entry.text,suffix)); self:FocusEnd(); end,
+  ShowItem:func(item) begin
+    self.index:=item.savedIndex; self.defaultURL:=item.defaultURL;
+    SetValue(nameEntry,'text,Clone(item.title)); SetValue(entry,'text,Clone(item.url));
+    SetValue(chooser,'text,browser:ShortTitle(item.title,171)); SetValue(message,'text,"");
+    if defaultURL then begin SetValue(deleteButton,'text,"Hide"); SetValue(message,'text,"Save to customize this bookmark."); end
+    else SetValue(deleteButton,'text,"Delete");
+    if index=nil and defaultURL=nil then deleteButton:Hide() else deleteButton:Show();
+  end,
+  SelectBookmark:func(number) begin
+    local items:=browser.bookmarks:Items();
+    if number>=0 and number<Length(items) then self:ShowItem(items[number]);
+  end,
+  NewBookmark:func() begin
+    local doc:=browser.controller.document;
+    if doc then self:ShowItem({title:SubStr(doc.title,0,Min(StrLen(doc.title),kOboeLimits.bookmark_title_chars)),url:doc.canonicalURL,savedIndex:nil,defaultURL:nil})
+    else self:ShowItem({title:"",url:"http://",savedIndex:nil,defaultURL:nil});
+    SetValue(chooser,'text,"New bookmark");
+  end,
+  SaveBookmark:func() begin
+    try begin browser.bookmarks:WriteItem(nameEntry.text,entry.text,index,defaultURL); self:Close(); end
+    onexception |evt| do SetValue(message,'text,CurrentException().message);
+  end,
+  RestoreStarters:func() begin
+    try begin
+      browser.bookmarks:RestoreStarters(); self.restoreButton:Hide();
+      SetValue(message,'text,"Hidden starter bookmarks restored.");
+    end onexception |evt| do SetValue(message,'text,CurrentException().message);
+  end,
+  DeleteBookmark:func() begin
+    try begin
+      if defaultURL then browser.bookmarks:HideDefault(defaultURL) else browser.bookmarks:Delete(index);
+      local items:=browser.bookmarks:Items(); if Length(items)>0 then self:SelectBookmark(0) else self:NewBookmark();
+      if HasSlot(browser.bookmarks.prefs,'hiddenDefaults) and Length(browser.bookmarks.prefs.hiddenDefaults)>0 then restoreButton:Show();
+      SetValue(message,'text,"Bookmark removed.");
+    end onexception |evt| do SetValue(message,'text,CurrentException().message);
+  end,
+  stepChildren:[
+    {_proto:protoStaticText,text:"Bookmarks",viewFont:ROM_fontSystem12Bold,viewBounds:{left:10,top:13,right:275,bottom:31}},
+    {_proto:protoPopupButton,text:"Choose bookmark",popup:["Choose bookmark"],viewJustify:vjCenterH+vjCenterV,viewFont:ROM_fontSystem10,viewBounds:{left:10,top:37,right:221,bottom:58},
+      ViewSetupFormScript:func() self:Parent().chooser:=self,
+      ButtonClickScript:func() begin
+        local app:=self:Parent().browser; local choices:=[];
+        foreach item in app.bookmarks:Items() do AddArraySlot(choices,app:ShortTitle(item.title,245));
+        self.popup:=choices;
+        if Length(popup)>0 then self:PopupMenu(popup,nil);
+      end,
+      PickActionScript:func(index) self:Parent():SelectBookmark(index)},
+    {_proto:protoTextButton,text:"New",viewFont:ROM_fontSystem10,viewBounds:{left:235,top:37,right:278,bottom:58},ButtonClickScript:func() self:Parent():NewBookmark()},
+    {_proto:protoStaticText,text:"Name:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:75,right:62,bottom:98}},
+    {_proto:protoInputLine,text:"",viewFont:ROM_fontSystem12,textFlags:vSingleKeystrokes,
+      ViewKeyDownScript:func(ch,flags) begin
+        if Ord(ch)=9 or Ord(ch)=13 then begin self:Parent():FocusEnd(); return true; end;
+        inherited:?ViewKeyDownScript(ch,flags);
+      end,viewBounds:{left:66,top:72,right:278,bottom:99},ViewSetupFormScript:func() self:Parent().nameEntry:=self},
+    {_proto:protoStaticText,text:"Address:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:108,right:275,bottom:126}},
+    {_proto:protoInputLine,text:"",viewFont:ROM_fontSystem12,textFlags:vSingleKeystrokes,
+      ViewKeyDownScript:func(ch,flags) begin
+        if Ord(ch)=9 then begin SetKeyView(self:Parent().nameEntry,0); return true; end;
+        if Ord(ch)=13 or Ord(ch)=3 then begin AddDeferredSend(self:Parent(),'SaveBookmark,nil); return true; end;
+        inherited:?ViewKeyDownScript(ch,flags);
+      end,viewBounds:{left:10,top:128,right:278,bottom:155},
+      ViewSetupFormScript:func() begin self:Parent().entry:=self; self:Parent().urlEntry:=self; end},
+    {_proto:OboeAddressTools,viewBounds:{left:10,top:162,right:278,bottom:184}},
+    {_proto:protoStaticText,text:"",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,viewBounds:{left:10,top:197,right:278,bottom:224},ViewSetupFormScript:func() self:Parent().message:=self},
+    {_proto:protoTextButton,text:"Restore starters",viewFont:ROM_fontSystem10,viewBounds:{left:83,top:235,right:189,bottom:256},
+      ViewSetupFormScript:func() self:Parent().restoreButton:=self,
+      ViewSetupDoneScript:func() begin
+        local prefs:=self:Parent().browser.bookmarks.prefs;
+        if not HasSlot(prefs,'hiddenDefaults) or Length(prefs.hiddenDefaults)=0 then self:Hide();
+      end,ButtonClickScript:func() self:Parent():RestoreStarters()},
+    {_proto:protoTextButton,text:"Delete",viewFont:ROM_fontSystem10,viewBounds:{left:10,top:235,right:77,bottom:256},
+      ViewSetupFormScript:func() self:Parent().deleteButton:=self,ButtonClickScript:func() self:Parent():DeleteBookmark()},
+    {_proto:protoTextButton,text:"Save",viewFont:ROM_fontSystem12Bold,viewBounds:{left:196,top:235,right:258,bottom:256},ButtonClickScript:func() self:Parent():SaveBookmark()},
+  ],
+};
+mainView.ReflowReading := func() begin
+  if not appClosed and controller.document and not preview.shown then begin self:CommitInputs(); self:Render(); end;
+end;
+OboeReadingPick := {
+  _proto:protoPopupButton,prefsGroup:3,viewFont:ROM_fontSystem10,viewJustify:vjCenterH+vjCenterV,
+  SyncLabel:func() begin SetValue(self,'text,popup[self:Parent().browser.reading[self.which]]); self:Dirty(); end,
+  PickActionScript:func(index) begin inherited:PickActionScript(index); self:Parent():ChangeReading(self.which,index); AddDeferredSend(self,'SyncLabel,nil); end,
+};
+mainView.OpenHelperSettings := func() begin
+  local slip:=BuildContext(self.helperTemplate); slip.browser:=self; slip:Open();
+  SetValue(slip.entry,'text,controller.transport.urls:HelperAddress(controller.transport.helperURL));
+  SetValue(slip.backlightSaver,'viewValue,bookmarks:Setting('backlightSaver));
+  SetValue(slip.keyboardAlways,'viewValue,bookmarks:Setting('keyboardAlways));
+  SetValue(slip.allowDrawing,'viewValue,bookmarks:Setting('allowDrawing));
+  SetValue(slip.collectMetrics,'viewValue,bookmarks:Setting('diagnostics));
+  SetValue(slip.autoImages,'viewValue,bookmarks:Setting('autoImages)); SetValue(slip.tapSounds,'viewValue,bookmarks:Setting('tapSounds)); self.helperSlip:=slip;
+  slip.mode:=controller.transport.mode; SetValue(slip.modeButton,'text,slip:ModeLabel()); slip.ready:=true;
+  SetKeyView(slip.entry,StrLen(slip.entry.text));
+end;
+mainView.helperTemplate := {
+  _proto:protoFloatNGo,title:"Oboe preferences",browser:nil,fixingPrefix:nil,
+  section:0,ready:nil,saveSerial:0,changedReading:nil,
+  ChangeReading:func(which,index) begin
+    local v:=Clone(browser.reading); v[which]:=index;
+    if which=4 then begin SetValue(autoImages,'viewValue,index=0); self:SaveOptions(); end
+    else browser.bookmarks:SetReading(v);
+    browser.reading:=v;
+    foreach item in browser.controller.cache.items do item.plan:=nil;
+    self.changedReading:=true; SetValue(message,'text,"Saved. Close to apply.");
+  end,
+  ShowSection:func(index) begin
+    self.section:=index; SetValue(sectionButton,'text,["Browsing","Display & input","Diagnostics","Reading"][index]);
+    foreach child in self:ChildViewFrames() do if child.prefsGroup<>nil then begin
+      if child.prefsGroup=index then begin child:Show(); if index=3 then child:?SyncLabel(); end else child:Hide();
+    end;
+    if index=0 then SetKeyView(entry,StrLen(entry.text)) else SetKeyView(nil,0);
+  end,
+  ViewSetupDoneScript:func() self:ShowSection(0),
+  ViewQuitScript:func() begin OboeTimers:Cancel(self,'prefsTimer); self:SaveHelper(); self.ready:=nil; self.saveSerial:=saveSerial+1; browser:CloseKeyboards(); if browser.helperSlip=self then browser.helperSlip:=nil;
+    if changedReading and not browser.appClosed then AddDeferredSend(browser,'ReflowReading,nil);
+  end,
+  ReorientToScreen:ROM_DefRotateFunc,
+  ViewSetupFormScript:func() begin local p:=GetAppParams(); local top:=Max(0,Min(20,p.appAreaHeight-250)); self.viewBounds:=SetBounds(3,top,291,top+250); end,
+  viewBounds:{left:0,top:20,right:300,bottom:270},
+  EnsurePrefix:func() begin
+    if fixingPrefix then return nil;
+    local value:=browser.controller.transport.urls:HelperAddress(entry.text);
+    if not browser.controller.transport.urls:Exact(value,entry.text) then begin
+      self.fixingPrefix:=true; SetValue(entry,'text,value); self.fixingPrefix:=nil; SetKeyView(entry,StrLen(value));
+    end;
+  end,
+  mode:"auto",
+  ModeLabel:func() begin if StrEqual(mode,"direct") then return "Direct"; if StrEqual(mode,"helper") then return "Via helper"; "Auto"; end,
+  RefreshModeLabel:func() begin if ready then begin SetValue(modeButton,'text,self:ModeLabel()); modeButton:Dirty(); end; end,
+  SaveOptions:func() begin
+    if not ready then return nil;
+    local p:=browser.bookmarks;
+    if p:Setting('autoImages)=autoImages.viewValue and p:Setting('tapSounds)=tapSounds.viewValue and
+      p:Setting('backlightSaver)=backlightSaver.viewValue and p:Setting('keyboardAlways)=keyboardAlways.viewValue and
+      p:Setting('allowDrawing)=allowDrawing.viewValue and browser.controller.transport.urls:Exact(browser.controller.transport.mode,mode) then return true;
+    try begin
+      browser.bookmarks:SetPreferences(autoImages.viewValue,tapSounds.viewValue,backlightSaver.viewValue,keyboardAlways.viewValue,allowDrawing.viewValue,mode);
+      browser.controller.transport.mode:=mode; browser.controller.autoImages:=autoImages.viewValue;
+      if autoImages.viewValue then browser.reading[4]:=0 else browser.reading[4]:=1;
+      if not backlightSaver.viewValue and browser.restoreLight then browser:RestoreBacklight();
+      browser:UpdateKeyboardButton(); SetValue(message,'text,"Saved automatically");
+    end onexception |evt| do SetValue(message,'text,CurrentException().message);
+  end,
+  SaveHelper:func() begin
+    if not ready then return nil;
+    try begin self:EnsurePrefix(); local value:=browser.controller.transport.urls:HelperAddress(entry.text);
+      if browser.controller.transport.urls:Exact(value,"http://") then value:="";
+      if not browser.controller.transport.urls:Exact(value,browser.controller.transport.helperURL) then
+        browser.controller.transport.helperURL:=browser.bookmarks:SetHelper(value);
+      SetValue(message,'text,"Saved automatically");
+    end onexception |evt| do SetValue(message,'text,"Helper address not saved: "&CurrentException().message);
+  end,
+  SaveHelperLater:func(serial) begin if ready and serial=saveSerial then self:SaveHelper(); end,
+  SaveDiagnostics:func() begin if ready then begin browser.bookmarks:SetDiagnostics(collectMetrics.viewValue); browser.metrics.enabled:=collectMetrics.viewValue; if not collectMetrics.viewValue then browser.metrics.current:=nil; end; end,
+  SaveSettings:func() begin self:SaveOptions(); self:SaveHelper(); browser:CloseKeyboards(); self:Close(); end,
+  stepChildren:[
+    {_proto:protoStaticText,text:"Preferences",viewFont:ROM_fontSystem12Bold,viewBounds:{left:10,top:14,right:106,bottom:35}},
+    {_proto:protoPopupButton,text:"Browsing",viewJustify:vjCenterH+vjCenterV,popup:["Browsing","Display & input","Diagnostics","Reading"],viewFont:ROM_fontSystem10,
+      ViewSetupFormScript:func() self:Parent().sectionButton:=self,viewBounds:{left:110,top:14,right:278,bottom:35},PickActionScript:func(index) begin inherited:PickActionScript(index); self:Parent():ShowSection(index); end},
+    {_proto:protoStaticText,prefsGroup:3,text:"Typeface:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:46,right:98,bottom:66}},
+    {_proto:OboeReadingPick,which:0,text:"Website",popup:["Website", "Geneva", "New York"],viewBounds:{left:100,top:46,right:277,bottom:67}},
+    {_proto:protoStaticText,prefsGroup:3,text:"Text size:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:79,right:98,bottom:99}},
+    {_proto:OboeReadingPick,which:1,text:"Small",popup:["Small", "Medium", "Large"],viewBounds:{left:100,top:79,right:277,bottom:100}},
+    {_proto:protoStaticText,prefsGroup:3,text:"Spacing:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:112,right:98,bottom:132}},
+    {_proto:OboeReadingPick,which:2,text:"Compact",popup:["Compact", "Standard", "Relaxed"],viewBounds:{left:100,top:112,right:277,bottom:133}},
+    {_proto:protoStaticText,prefsGroup:3,text:"Contrast:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:145,right:98,bottom:165}},
+    {_proto:OboeReadingPick,which:3,text:"Regular",popup:["Regular", "Bold text"],viewBounds:{left:100,top:145,right:277,bottom:166}},
+    {_proto:protoStaticText,prefsGroup:3,text:"Pictures:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:178,right:98,bottom:198}},
+    {_proto:OboeReadingPick,which:4,text:"Automatic",popup:["Automatic", "Tap to load"],viewBounds:{left:100,top:178,right:277,bottom:199}},
+    {_proto:protoStaticText,prefsGroup:0,text:"Helper:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:74,right:62,bottom:95}},
+    {_proto:protoInputLine,prefsGroup:0,text:"http://",viewFont:ROM_fontSystem12,viewBounds:{left:67,top:71,right:278,bottom:99},
+      ViewSetupFormScript:func() self:Parent().entry:=self,
+      ViewChangedScript:func(slot,view) begin inherited:?ViewChangedScript(slot,view); if slot='text then begin local p:=self:Parent(); p:EnsurePrefix(); if p.ready then begin p.saveSerial:=p.saveSerial+1; OboeTimers:Arm(p,'prefsTimer,'SaveHelperLater,[p.saveSerial],1000); end; end; end},
+    {_proto:protoKeyboardButton,prefsGroup:0,defaultKeyboard:'alphaKeyboard,viewBounds:{left:250,top:106,right:282,bottom:128}},
+    {_proto:protoTextButton,prefsGroup:0,text:"Clear",viewFont:ROM_fontSystem10,viewBounds:{left:67,top:106,right:124,bottom:128},
+      ButtonClickScript:func() begin SetValue(browser.helperSlip.entry,'text,"http://"); SetKeyView(browser.helperSlip.entry,7); end},
+    {_proto:protoStaticText,prefsGroup:0,text:"Use the PC's LAN address and port.\rLeave http:// alone to turn the helper off.",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,
+      viewBounds:{left:10,top:139,right:275,bottom:178}},
+    {_proto:@164,prefsGroup:0,text:"Automatically load images",viewValue:true,viewFont:ROM_fontSystem10,
+      viewBounds:{left:10,top:184,right:280,bottom:206},ViewSetupFormScript:func() self:Parent().autoImages:=self,ValueChanged:func() self:Parent():SaveOptions(),ViewChangedScript:func(slot,view) begin inherited:?ViewChangedScript(slot,view); if slot='viewValue then self:Parent():SaveOptions(); end},
+    {_proto:@164,prefsGroup:1,text:"Play link tap sounds",viewValue:true,viewFont:ROM_fontSystem10,
+      viewBounds:{left:10,top:73,right:280,bottom:95},ViewSetupFormScript:func() self:Parent().tapSounds:=self,ValueChanged:func() self:Parent():SaveOptions(),ViewChangedScript:func(slot,view) begin inherited:?ViewChangedScript(slot,view); if slot='viewValue then self:Parent():SaveOptions(); end},
+    {_proto:@164,prefsGroup:1,text:"Turn off backlight while loading",viewValue:nil,viewFont:ROM_fontSystem10,
+      viewBounds:{left:10,top:103,right:282,bottom:125},ViewSetupFormScript:func() self:Parent().backlightSaver:=self,ValueChanged:func() self:Parent():SaveOptions(),ViewChangedScript:func(slot,view) begin inherited:?ViewChangedScript(slot,view); if slot='viewValue then self:Parent():SaveOptions(); end},
+    {_proto:@164,prefsGroup:1,text:"Always show keyboard button",viewValue:nil,viewFont:ROM_fontSystem10,
+      viewBounds:{left:10,top:133,right:282,bottom:155},ViewSetupFormScript:func() self:Parent().keyboardAlways:=self,ValueChanged:func() self:Parent():SaveOptions(),ViewChangedScript:func(slot,view) begin inherited:?ViewChangedScript(slot,view); if slot='viewValue then self:Parent():SaveOptions(); end},
+    {_proto:@164,prefsGroup:1,text:"Allow drawing on pages",viewValue:true,viewFont:ROM_fontSystem10,
+      viewBounds:{left:10,top:163,right:282,bottom:185},ViewSetupFormScript:func() self:Parent().allowDrawing:=self,ValueChanged:func() self:Parent():SaveOptions(),ViewChangedScript:func(slot,view) begin inherited:?ViewChangedScript(slot,view); if slot='viewValue then self:Parent():SaveOptions(); end},
+    {_proto:@164,prefsGroup:2,text:"Record performance and memory",viewValue:nil,viewFont:ROM_fontSystem10,
+      viewBounds:{left:10,top:73,right:282,bottom:95},ViewSetupFormScript:func() self:Parent().collectMetrics:=self,
+      ValueChanged:func() self:Parent():SaveDiagnostics(),ViewChangedScript:func(slot,view) begin inherited:?ViewChangedScript(slot,view); if slot='viewValue then self:Parent():SaveDiagnostics(); end},
+    {_proto:protoStaticText,prefsGroup:2,text:"Keeps the last 8 page samples in memory.\rNo page text, URLs or automatic uploads.\rResults appear in About Oboe.",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,viewBounds:{left:10,top:103,right:280,bottom:163}},
+    {_proto:protoTextButton,prefsGroup:2,text:"Clear samples",viewFont:ROM_fontSystem10,viewBounds:{left:10,top:174,right:120,bottom:195},ButtonClickScript:func() begin browser.metrics:Init(browser.metrics.enabled); end},
+    {_proto:protoStaticText,prefsGroup:0,text:"Mode:",viewFont:ROM_fontSystem10Bold,viewBounds:{left:10,top:46,right:62,bottom:66}},
+    {_proto:protoPopupButton,prefsGroup:0,text:"Auto",popup:["Auto","Direct","Via helper"],viewFont:ROM_fontSystem10,
+      viewBounds:{left:67,top:44,right:178,bottom:65},viewJustify:vjCenterH+vjCenterV,
+      ViewSetupFormScript:func() self:Parent().modeButton:=self,
+      PickActionScript:func(index) begin
+        local slip:=self:Parent(); slip.mode:=["auto","direct","helper"][index]; inherited:PickActionScript(index);
+        slip:SaveOptions(); AddDeferredSend(slip,'RefreshModeLabel,nil);
+      end},
+    {_proto:protoStaticText,text:"",viewFont:ROM_fontSystem10,viewBounds:{left:10,top:220,right:250,bottom:246},
+      ViewSetupFormScript:func() self:Parent().message:=self},
+  ],
+};
+// Progress belongs to the chrome. Rendering is synchronous and has no Stop action.
+mainView.pulsePhase := 0;
+mainView.Pulse := func() begin
+  if appClosed or progress=0 then return nil;
+  self.pulsePhase:=(pulsePhase+4) mod 24; bottomChrome:Dirty();
+  OboeTimers:Arm(self,'pulseTimer,'Pulse,nil,250);
+end;
+mainView.SetProgress := func(value) begin
+  if value=0 then OboeTimers:Cancel(self,'pulseTimer)
+  else if progress=0 then OboeTimers:Arm(self,'pulseTimer,'Pulse,nil,250);
+  if value<>progress then begin self.progress:=value; bottomChrome:Dirty(); end;
+end;
+mainView.TransferProgress := func(stage,message,received,expected) begin
+  local start:=12; local finish:=72;
+  if StrEqual(stage,"image") then begin start:=76; finish:=96; end
+  else if not StrEqual(stage,"document") then finish:=96;
+  local value:=4;
+  if StrEqual(message,"Sending Request") then value:=9;
+  if StrEqual(message,"Receiving Headers") or StrEqual(message,"Receiving Body") then value:=start;
+  if received>0 then begin
+    value:=start;
+    if IsInteger(expected) and expected>0 then value:=start+Min(received,expected)*(finish-start) div expected;
+  end;
+  if StrEqual(message,"Parsing page") then value:=74;
+  if StrEqual(stage,"image") then value:=Max(value,start);
+  self:SetProgress(Max(progress,value));
+end;
+mainView.ShowProgress := func(text) begin
+  if progress=0 then self:SetProgress(3);
+  self.operation:="navigation";
+  if StrEqual(text,"Opening page...") then self:RefreshArrows();
+  local display:=text;
+  if StrPos(text,"Direct HTTP: Receiving ",0)=0 or StrPos(text,"PC helper: Receiving ",0)=0 then begin
+    local start:=StrPos(text,"Receiving ",0)+10;
+    display:="Reading "&SubStr(text,start,StrLen(text)-start);
+  end;
+  if not controller.document and controller.position>=0 and StrPos(controller.entries[controller.position].url,"#oboe-section=",0)<>nil then begin
+    display:="Reading section loading...";
+    if controller.entries[controller.position].nextSection then display:="Next reading section loading...";
+  end;
+  SetValue(self.status,'text,display);
+  if stopButton then stopButton:Show(); self:UpdateKeyboardButton();
+  OboeDiagnostics:Log("OBOE_STATUS "&text);
+end;
+mainView.Rendering := func(subject) begin
+  self.operation:=nil; if stopButton then stopButton:Hide(); self:UpdateKeyboardButton();
+  SetValue(self.status,'text,"Rendering "&subject&"...");
+  OboeDiagnostics:Log("OBOE_RENDERING "&subject); RefreshViews();
+end;
+mainView.CloseProgress := func() begin
+  self:SetProgress(0);
+  self.operation:=nil; if stopButton then stopButton:Hide(); self:UpdateKeyboardButton();
+end;
+mainView.StopLoading := func() begin
+  if operation=nil then return nil;
+  if StrEqual(operation,"update") then return updates:Stop();
+  if StrEqual(operation,"preview") then begin preview:Cancel(); self:CloseProgress(); SetValue(status,'text,"Preview stopped."); return nil; end;
+  controller.generation:=controller.generation+1; controller.transport:Cancel(controller.generation-1);
+  self:CloseProgress(); self:StopLightWatch(); self:RestoreBacklight();
+  self:RefreshArrows();
+  local message:="Stopped. Tap Reload or Back.";
+  if controller.document and HasSlot(controller.document,'imageState) and StrEqual(controller.document.imageState,"loading") then begin
+    self:CommitInputs();
+    controller.document.imageState:="error"; controller.document.imageMessage:="Image download stopped. Tap Retry image.";
+    message:="Image stopped. Tap Retry to try again.";
+  end;
+  if controller.document then begin controller.entries[controller.position].url:=controller.document.canonicalURL; self:Render(); end;
+  SetValue(status,'text,message);
+end;
+mainView.informationTemplate := {
+  _proto:protoFloatNGo,title:"Oboe information",label:"",body:"",offset:0,contentHeight:0,browser:nil,heap:nil,gauge:nil,
+  viewBounds:{left:3,top:50,right:291,bottom:375},
+  ViewSetupFormScript:func() begin
+    local p:=GetAppParams(); local h:=Min(325,p.appAreaHeight-14);
+    local x:=Max(3,(p.appAreaWidth-316) div 2); local y:=Max(2,(p.appAreaHeight-h-12) div 2);
+    self.viewBounds:=SetBounds(x,y,x+288,y+h);
+  end,
+  ViewQuitScript:func() begin if browser.informationSlip=self then browser.informationSlip:=nil; end,
+  ViewSetupDoneScript:func() begin
+    // Keep the scrolling canvas clear of the native button and its border.
+    local limit:=viewBounds.bottom-viewBounds.top-36; local about:=StrEqual(label,"About Oboe"); local y:=0; local font:=ROM_fontSystem10;
+    local headingText:=label; if StrEqual(label,"Page info") then headingText:=browser.controller.document.title;
+    SetValue(heading,'text,headingText);
+    local hb:=TotalTextBounds({text:headingText,viewFont:ROM_fontSystem12Bold,viewBounds:SetBounds(0,0,264,0)},nil);
+    local top:=Max(38,23+hb.bottom);
+    if StrEqual(label,"Page info") and top>Min(120,limit-65) then begin
+      // Extremely long titles must scroll with the body, not create a negative
+      // canvas height or permanently cover the page's address and statistics.
+      heading:Hide(); top:=13;
+      local fullTitle:={_proto:protoStaticText,text:headingText,viewFont:ROM_fontSystem12Bold,viewJustify:vjLeftH+vjTopV,viewBounds:SetBounds(0,0,264,0)};
+      fullTitle.viewBounds:=TotalTextBounds(fullTitle,nil); AddStepView(canvas,fullTitle); y:=fullTitle.viewBounds.bottom+10;
+    end else SetValue(heading,'viewBounds,SetBounds(10,13,275,top-8));
+    SetValue(canvas,'viewBounds,SetBounds(10,top,275,limit));
+    local text:=body;
+    if about then begin
+      heading:Hide(); SetValue(canvas,'viewBounds,SetBounds(10,13,275,limit));
+      AddStepView(canvas,{viewClass:clView,viewFlags:vVisible,viewBounds:SetBounds(0,0,264,20),ViewDrawScript:func() begin
+        TextBox("Oboe",{font:ROM_fontSystem12Bold,justification:'left},SetBounds(0,0,40,20));
+        TextBox(kOboeRelease.version&"   /   Newton OS 2.1",{font:ROM_fontSystem12,justification:'left},SetBounds(49,0,264,20)); end});
+      y:=30;
+      AddStepView(canvas,{_proto:protoStaticText,text:"Kerry Cupit &\rChatGPT Astra & Sol",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,viewBounds:SetBounds(0,y,155,y+28)});
+      self.website:=AddStepView(canvas,{_proto:protoTextButton,text:"spaceman.ca",slip:self,viewFont:ROM_fontSystem10,viewBounds:SetBounds(165,y+2,264,y+22),ButtonClickScript:func() begin local app:=slip.browser; slip:Close(); app:Navigate("http://spaceman.ca"); end});
+      y:=y+29;
+      AddStepView(canvas,{viewClass:clView,viewFlags:vVisible,viewBounds:SetBounds(0,y,264,y+3),ViewDrawScript:func() self:DrawShape(MakeLine(0,1,263,1),{penSize:1})}); y:=y+11;
+      self.heap:=OboeMemory:Snapshot();
+      if heap then begin
+        local caption:="NewtonScript heap: "&OboeMemory:KiB(heap.total)&" total";
+        AddStepView(canvas,{_proto:protoStaticText,text:caption,viewFont:ROM_fontSystem10,viewBounds:SetBounds(0,y,264,y+16)}); y:=y+17;
+        self.gauge:=AddStepView(canvas,{viewClass:clView,viewFlags:vVisible,heap:heap,viewBounds:SetBounds(0,y,264,y+15),
+          ViewDrawScript:func() begin
+            self:DrawShape(MakeRect(0,0,263,14),{penSize:1,fillPattern:vfWhite});
+            local edge:=Max(1,Min(262,heap.used*261 div heap.total));
+            self:DrawShape(MakeRect(1,1,edge,13),{penSize:0,fillPattern:PackRGB(26214,26214,26214)});
+          end}); y:=y+18;
+        AddStepView(canvas,{_proto:protoStaticText,text:OboeMemory:KiB(heap.used)&" used",viewFont:ROM_fontSystem10,viewBounds:SetBounds(0,y,130,y+16)});
+        AddStepView(canvas,{_proto:protoStaticText,text:OboeMemory:KiB(heap.free)&" free",viewFont:ROM_fontSystem10,viewJustify:vjRightH,viewBounds:SetBounds(132,y,264,y+16)}); y:=y+24;
+      end;
+      text:=OboeMemory:Describe(browser); font:=ROM_fontSystem10;
+    end;
+    local edge:=264; if about then edge:=150;
+    local item:={_proto:protoStaticText,text:text,viewFont:font,viewJustify:vjLeftH+vjTopV,viewBounds:SetBounds(0,0,edge,0)};
+    item.viewBounds:=TotalTextBounds(item,nil); item.viewBounds.top:=y; item.viewBounds.bottom:=item.viewBounds.bottom+y+8;
+    self.contentHeight:=item.viewBounds.bottom; AddStepView(canvas,item);
+    if about and browser.metrics then begin
+      local stats:={_proto:protoStaticText,text:browser.metrics:Summary(browser),viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,viewBounds:SetBounds(0,0,106,0)};
+      stats.viewBounds:=TotalTextBounds(stats,nil); stats.viewBounds.left:=158; stats.viewBounds.right:=264; stats.viewBounds.top:=y; stats.viewBounds.bottom:=stats.viewBounds.bottom+y+8;
+      self.contentHeight:=Max(contentHeight,stats.viewBounds.bottom); AddStepView(canvas,stats);
+    end;
+  end,
+  Scroll:func(delta) begin
+    local visible:=canvas.viewBounds.bottom-canvas.viewBounds.top;
+    self.offset:=Max(0,Min(offset+delta,Max(0,contentHeight-visible))); canvas:SetOrigin(0,offset);
+  end,
+  ViewScrollUpScript:func() self:Scroll(-Max(30,canvas.viewBounds.bottom-canvas.viewBounds.top-18)),
+  ViewScrollDownScript:func() self:Scroll(Max(30,canvas.viewBounds.bottom-canvas.viewBounds.top-18)),
+  stepChildren:[
+    {_proto:protoTextButton,text:"Page preview",viewFont:ROM_fontSystem10,
+      viewBounds:{left:12,top:299,right:122,bottom:319},
+      ViewSetupDoneScript:func() begin
+        local p:=self:Parent(); local h:=p.viewBounds.bottom-p.viewBounds.top;
+        if not StrEqual(p.label,"Page info") or not p.browser:CanPreview() then self:Hide()
+        else begin
+          p.previewAction:=self;
+          if p.browser.preview.shown then SetValue(self,'text,"Close preview");
+          SetValue(self,'viewBounds,SetBounds(12,h-26,122,h-6));
+        end;
+      end,
+      ButtonClickScript:func() begin local app:=self:Parent().browser; self:Parent():Close(); app.preview:Toggle(); end},
+    {_proto:protoTextButton,text:"Run tests",viewFont:ROM_fontSystem10,
+      viewBounds:{left:12,top:299,right:110,bottom:319},
+      ViewSetupDoneScript:func() begin
+        local p:=self:Parent(); local h:=p.viewBounds.bottom-p.viewBounds.top;
+        if not StrEqual(p.label,"About Oboe") then self:Hide() else SetValue(self,'viewBounds,SetBounds(12,h-26,110,h-6));
+      end,
+      ButtonClickScript:func() begin local app:=self:Parent().browser; self:Parent():Close(); app.benchmark:Open(); end},
+    {_proto:protoStaticText,text:"",viewFont:ROM_fontSystem12Bold,viewJustify:vjLeftH+vjTopV,viewBounds:{left:10,top:13,right:275,bottom:32},
+      ViewSetupFormScript:func() self:Parent().heading:=self},
+    {_proto:protoTextButton,text:"spaceman.ca",viewFont:ROM_fontSystem10,
+      viewBounds:{left:165,top:12,right:278,bottom:32},
+      ViewSetupFormScript:func() self:Parent().website:=self,
+      ViewSetupDoneScript:func() self:Hide(),
+      ButtonClickScript:func() begin local app:=browser; self:Parent():Close(); app:Navigate("http://spaceman.ca"); end},
+    {viewClass:clView,viewFlags:vVisible+vClipping,viewBounds:{left:10,top:38,right:275,bottom:289},stepChildren:[],
+      ViewSetupFormScript:func() begin self:Parent().canvas:=self; self.stepChildren:=[]; end},
+  ],
+};
+mainView.stepChildren := [mainView.topChrome,mainView.titleChrome,mainView.bottomChrome,mainView.heading,mainView.nav,mainView.pageTitle,mainView.bookmarkButton,mainView.reader,mainView.menuHost,mainView.footer];
+{_ImportTable:[{name:'|NHttpLib:40Hz|,major:3,minor:4}],app:kAppSymbol,text:kAppLabel,icon:kOboeAppIcon,theForm:mainView,
+ DeletionScript:func() begin
+   // Extras may delete a running app. Close while its package is still mapped.
+   local app:=GetRoot().|Oboe:OpenAI|;
+   if app and app.controller and not app.appClosed then app:Close();
+ end}

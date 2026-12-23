@@ -1,0 +1,156 @@
+// Figure descriptors belong to the document. Views and decoded bitmaps do not.
+// A session-only FIFO uses the same temporary soup as browser history.
+OboeFigureView := {
+  viewClass:clView,viewFlags:vVisible+vClipping,viewFormat:vfFillWhite,
+  bitmap:nil,notice:"Tap to load image",attempted:nil,
+  buttonClickScript:func() begin
+    if bitmap and HasSlot(picture,'tapURL) then browser:LinkTapped(picture.tapURL)
+    else if bitmap then browser:Navigate(picture.src)
+    else browser.figures:Fetch(self,true);
+  end,
+  ViewDrawScript:func() begin
+    if bitmap then self:DrawShape(bitmap,nil)
+    else begin
+      local w:=viewBounds.right-viewBounds.left; local h:=viewBounds.bottom-viewBounds.top;
+      self:DrawShape(MakeRect(0,0,w-1,h-1),{penSize:1,penPattern:vfGray});
+      TextBox(notice,{font:ROM_fontSystem10,justification:'center},SetBounds(1,Max(0,h div 2-8),w-1,h));
+    end;
+  end,
+};
+OboeFigures := {
+  app:nil,views:nil,records:nil,receiver:nil,serial:0,load:nil,
+  Reset:func() begin
+    OboeTimers:Cancel(self,'figureTimer);
+    if load then begin
+      local driver:=load.active; local t:=app.controller.transport;
+      // A figure has a separate transport but shares NIE with the next page.
+      // Let an in-flight bind finish normally. Cancelling while binding can
+      // strand the endpoint at Unbinding and break the next connection.
+      if driver and not driver.done and driver.client and not app.appClosed and
+          (not t.active or t.active.done) then begin
+        OboeTimers:Cancel(load,'pageTimer);
+        t.active:=driver; driver.drainingFigure:=true;
+        driver.sink:={transport:t,source:driver,
+          HTTPComplete:func(response,id) begin
+            if transport.active=source then begin
+              transport.active:=nil; transport:SchedulePending();
+              OboeDiagnostics:Log("OBOE_FIGURE_RELEASED");
+            end;
+          end};
+        OboeDiagnostics:Log("OBOE_FIGURE_DRAIN");
+        if driver.sentTick then driver:Cancel()
+        else driver:ArmDeadline(kOboeLimits.connect_seconds);
+      end else load:Cancel(serial);
+    end;
+    self.serial:=serial+1; self.load:=nil; self.receiver:=nil; self.views:=[];
+  end,
+  Place:func(items,anchor,y) begin
+    foreach pic in items do if StrEqual(pic.afterID,anchor) then begin
+      local w:=Min(292,app.width-28); local h:=184;
+      if pic.width>0 and pic.width<100001 and pic.height>0 and pic.height<100001 then begin
+        w:=Min(w,Max(112,pic.width));
+        h:=Max(38,Min(240,w*pic.height div Max(w,pic.width)));
+      end;
+      local x:=(app.width-8-w) div 2;
+      local v:=app:AddReader({_proto:OboeFigureView,browser:app,picture:pic,
+        slotWidth:w,slotHeight:h,slotTop:y,viewBounds:SetBounds(x,y,x+w,y+h)});
+      AddArraySlot(views,v);
+      y:=y+h+3;
+      // Alt is fallback text, never a second caption under a visible picture.
+      y:=y+6;
+    end;
+    y;
+  end,
+  NextScreen:func(top,target) begin
+    foreach v in views do begin
+      local b:=v.viewBounds;
+      if b.top>top and b.top<target and b.bottom>target then return b.top;
+    end;
+    target;
+  end,
+  Schedule:func() begin
+    if Length(views)>0 and receiver=nil then OboeTimers:Arm(self,'figureTimer,'Scan,[serial],250);
+  end,
+  Scan:func(id) begin
+    if id<>serial or receiver or app.appClosed or app.preview.shown then return nil;
+    local c:=app.controller; if not c.document then return nil;
+
+    local top:=c.scroll; local bottom:=top+app.reader.viewBounds.bottom-app.reader.viewBounds.top;
+    local pick:=nil;
+    foreach v in views do begin
+      if v.slotTop+v.slotHeight<top-60 or v.slotTop>bottom+60 then begin
+        if v.bitmap then begin v.bitmap:=nil; v:Dirty(); v.attempted:=nil; v.notice:="Tap to load image"; end;
+      end else if not pick and not v.bitmap and not v.attempted and v.slotTop<bottom and v.slotTop+v.slotHeight>top then pick:=v;
+    end;
+    if c.transport.active and not c.transport.active.done then return self:Schedule();
+    if pick and c.autoImages and app.reading[4]=0 then self:Fetch(pick,nil);
+  end,
+  Cached:func(v) begin
+    foreach item in records do if item.w=v.slotWidth and item.h=v.slotHeight and OboeURL:Exact(item.url,v.picture.src) then begin
+      local value:=EnsureInternal(item.record.raster); EntryUndoChanges(item.record); return value;
+    end;
+    nil;
+  end,
+  Store:func(v,r) begin
+    local cache:=app.controller.cache; local store:=GetDefaultStore();
+    if not cache.soup or store:TotalSize()-store:UsedSize()<kOboeLimits.page_cache_reserve+20000 then return nil;
+    if Length(records)>=6 then begin
+      EntryRemoveFromSoupXmit(records[0].record,nil);
+      for i:=1 to 5 do records[i-1]:=records[i]; SetLength(records,5);
+    end;
+    local record:=cache.soup:AddFlushedXmit({raster:r},nil);
+    if record then AddArraySlot(records,{record:record,url:v.picture.src,w:v.slotWidth,h:v.slotHeight});
+    record;
+  end,
+  Paint:func(v,r) begin
+    // Keep measured dimensions for future layouts of this document.
+    if v.slotHeight>Max(38,r.height)+4 and not HasSlot(app.controller.entries[app.controller.position],'ink) then begin
+      // Rebuild the layout only for a bad estimate. Cache under the corrected
+      // bounds first so the new views do not trigger a second network request.
+      local oldW:=v.slotWidth; local oldH:=v.slotHeight;
+      v.slotWidth:=Max(112,r.width); v.slotHeight:=Max(38,r.height);
+      try begin
+        if self:Store(v,r) then begin
+          v.picture.width:=r.width; v.picture.height:=r.height;
+          app.controller.snapshotDirty:=true;
+          app:CommitInputs(); app:Render(); return true;
+        end;
+      end onexception |evt| do nil;
+      v.slotWidth:=oldW; v.slotHeight:=oldH;
+    end;
+    local x:=(app.width-8-r.width) div 2; local y:=v.slotTop+(v.slotHeight-r.height) div 2;
+    SetValue(v,'viewBounds,SetBounds(x,y,x+r.width,y+r.height));
+    v.bitmap:=r.bitmap; v:Dirty(); OboeDiagnostics:Log("OBOE_FIGURE_READY "&NumberStr(v.slotTop)); nil;
+  end,
+  Fetch:func(v,approved) begin
+    local c:=app.controller;
+    if receiver or not c.document or app.appClosed or (c.transport.active and not c.transport.active.done) then return nil;
+    if Stats()<100000 then GC();
+    v.attempted:=true;
+    local r:=nil; try r:=self:Cached(v) onexception |evt| do nil;
+    if r then begin self:Paint(v,r); self:Schedule(); return true; end;
+    if Stats()<kOboeLimits.heap_reserve+35000 then GC();
+    if Stats()<kOboeLimits.heap_reserve+35000 then begin v.notice:="Low memory"; v:Dirty(); return nil; end;
+    self.serial:=serial+1; self.receiver:=v; v.notice:="Loading..."; v:Dirty();
+    local doc:={sourceURL:c.document.canonicalURL,fetchMode:c.document.fetchMode,selectedImage:v.picture};
+    self.load:={_proto:OboeTransport,activeMode:doc.fetchMode,activeID:serial,sink:self,requestURL:doc.sourceURL,
+      imageApproved:approved,helperURL:c.transport.helperURL,autoFallback:c.transport.autoFallback,inlinePicture:true};
+    self.imageWidth:=v.slotWidth; self.imageHeight:=v.slotHeight;
+    load:StartImage(doc,serial);
+  end,
+  imageWidth:252,imageHeight:126,presenter:nil,autoImages:true,updatingImage:nil,
+  Escape:func(url) app.controller:Escape(url),
+  AcceptDocument:func(doc,id) begin
+    if id<>serial or receiver=nil or app.appClosed then return nil;
+    local v:=receiver; self.receiver:=nil; self.load:=nil;
+    if HasSlot(doc,'raster) and doc.raster then begin
+      if self:Paint(v,doc.raster) then return true;
+      try self:Store(v,doc.raster) onexception |evt| do nil;
+    end else begin
+      v.notice:="Tap to retry image";
+      if StrEqual(doc.imageState,"deferred") then v.notice:="Load image";
+      v:Dirty(); OboeDiagnostics:Log("OBOE_FIGURE_WAIT "&doc.imageMessage);
+    end;
+    self:Schedule();
+  end,
+};

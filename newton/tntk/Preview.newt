@@ -1,0 +1,71 @@
+// Optional helper snapshot. Never changes the readable Document or its history.
+OboePreview := {
+  browser:nil,driver:nil,serial:0,navigation:0,shown:nil,raster:nil,cachedWidth:0,cachedHeight:0,
+  Cancel:func() begin
+    self.serial:=serial+1; self.shown:=nil; self.raster:=nil;
+    if driver then driver:Cancel();
+  end,
+  Toggle:func() begin
+    if shown then begin self.shown:=nil; browser:Render(); return nil; end;
+    local width:=Min(kOboeLimits.preview_width,browser.width-28);
+    local height:=browser:PreviewHeight();
+    if raster and navigation=browser.controller.generation and cachedWidth=width and cachedHeight=height then begin self.shown:=true; browser:ShowPreview(raster); OboeDiagnostics:Log("OBOE_PREVIEW_CACHED"); return nil; end;
+    if driver and not driver.done then begin self:Cancel(); browser:CloseProgress(); SetValue(browser.status,'text,"Preview cancelled; reading page."); return nil; end;
+    local transport:=browser.controller.transport;
+    if transport.urls:IsLocal(browser.controller.document.canonicalURL) then begin SetValue(browser.status,'text,"Live preview is unavailable for local pages."); return nil; end;
+    if StrLen(transport.helperURL)=0 then begin SetValue(browser.status,'text,"Set the PC helper address in i > Prefs."); return nil; end;
+    if transport.active and not transport.active.done then begin SetValue(browser.status,'text,"Wait for the page, then tap Preview."); return nil; end;
+    self.serial:=serial+1; self.navigation:=browser.controller.generation; self.cachedWidth:=width; self.cachedHeight:=height;
+    self.driver:={_proto:transport.driverPrototype,limits:Clone(transport.driverPrototype.limits)};
+    driver.limits.request_seconds:=kOboeLimits.preview_request_seconds;
+    driver.limits.image_width:=Max(kOboeLimits.image_width,browser.width-28);
+    driver.connectSeconds:=kOboeLimits.connect_seconds;
+    transport.active:=driver;
+    local address:=transport.helperURL;
+    while StrLen(address)>0 and address[StrLen(address)-1]=$/ do address:=SubStr(address,0,StrLen(address)-1);
+    local url:=browser.controller.document.canonicalURL;
+    browser:ShowProgress("Helper: capturing preview..."); browser.operation:="preview";
+    driver:Get(address&"/preview?url="&browser.controller:Escape(url)&"&width="&NumberStr(width)&
+      "&height="&NumberStr(height)&"&session="&transport.sessionID,serial,self,kOboeLimits.image_bytes);
+  end,
+  HTTPProgress:func(message,received,expected,id) begin
+    if id<>serial or navigation<>browser.controller.generation then return nil;
+    local text:="Helper preview: "&message;
+    if received>0 then begin
+      text:="Preview: receiving "&NumberStr(received div 1024)&" KiB";
+      if expected then text:=text&" / "&NumberStr((expected+1023) div 1024)&" KiB";
+    end;
+    browser:TransferProgress("preview",message,received,expected);
+    browser:ShowProgress(text); browser.operation:="preview";
+  end,
+  HTTPComplete:func(response,id) begin
+    local transport:=browser.controller.transport;
+    if transport.active=driver then transport.active:=nil;
+    self.driver:=nil; // Release the compressed response once this callback finishes.
+    if id<>serial or navigation<>browser.controller.generation then begin
+      OboeDiagnostics:Log("OBOE_PREVIEW_DISCARDED "&NumberStr(id));
+      transport:SchedulePending(); return nil;
+    end;
+    transport:NoteHelperResponse(response);
+    browser:CloseProgress();
+    try begin
+      if response.error then begin
+        local message:="Preview failed. Retry in Page info."; browser.lastPreviewError:=response.error;
+        if response.status=503 then message:="Helper preview unavailable; retry.";
+        if response.status=504 then message:="Preview timed out. Retry in Page info.";
+        SetValue(browser.status,'text,message); OboeDiagnostics:Log("OBOE_PREVIEW_ERROR "&NumberStr(id));
+      end else begin
+        browser:Rendering("preview");
+        local codec:={_proto:transport.rasterPrototype,limits:Clone(kOboeLimits)};
+        codec.limits.image_height:=kOboeLimits.preview_height; codec.limits.image_width:=kOboeLimits.preview_width;
+        self.raster:=codec:Decode(response.body,cachedWidth,cachedHeight);
+        self.shown:=true; browser:ShowPreview(raster);
+        OboeDiagnostics:Log("OBOE_PREVIEW_READY "&NumberStr(id));
+      end;
+    end onexception |evt| do begin
+      SetValue(browser.status,'text,"Unable to decode the helper preview.");
+      OboeDiagnostics:Log("OBOE_PREVIEW_ERROR "&NumberStr(id));
+    end;
+    transport:SchedulePending();
+  end,
+};

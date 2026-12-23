@@ -1,0 +1,560 @@
+// Replaceable document source. Request may complete synchronously or later.
+// Only the controller decides whether a result is still current.
+OboeBundledTransport := {
+  wire:OboeWire, fixtures:kOboeFixtures, images:kOboeImages, rasterPrototype:OboeRaster, gifPrototype:OboeGIF,
+  BaseURL:func(url) begin
+    local cut:=StrLen(url); local at:=StrPos(url,"?",0);
+    if at<>nil then cut:=at;
+    at:=StrPos(url,"#",0); if at<>nil and at<cut then cut:=at;
+    SubStr(url,0,cut);
+  end,
+  Request:func(url,requestID,sink) sink:AcceptDocument(self:LoadWithImage(url,sink.imageWidth,sink.imageHeight),requestID),
+  Cancel:func(requestID) nil,
+  LoadWithImage:func(url,mw,mh) begin
+    local doc:=self:Load(url);
+    if doc.selectedImage then begin
+      doc.imageState:="error"; doc.imageMessage:="No supported raster data is bundled for this image.";
+      foreach item in images do if StrEqual(item[0],doc.selectedImage.src) then begin
+        try begin
+          local codec:={_proto:gifPrototype}; doc.raster:=codec:Decode(item[1],mw,mh);
+          doc.imageState:="ready"; doc.imageMessage:="";
+        end onexception |evt| do begin
+          if IsString(CurrentException().message) then doc.imageMessage:=CurrentException().message;
+        end;
+      end;
+    end;
+    doc;
+  end,
+  Load:func(url) begin
+    local baseURL:=self:BaseURL(url);
+    foreach fixture in fixtures do if StrEqual(fixture[0],baseURL) then begin
+      local doc:=wire:Decode(fixture[1]); doc.sourceURL:=url; doc.canonicalURL:=url;
+      return doc;
+    end;
+    {version:2,title:"Page unavailable",sourceURL:url,canonicalURL:url,status:"notFound",fetchMode:"direct",
+      blocks:[{id:"error",kind:"paragraph",styleHints:[],text:"This URL is not in the bundled regression site.",linkRefs:[]}],
+      links:[],forms:[],selectedImage:nil,warnings:[]};
+  end,
+};
+
+// All sources deliver Document frames through the same controller boundary.
+OboeTransport := {
+  _proto:OboeBundledTransport, driverPrototype:OboeHTTP, reducerPrototype:OboeHTML,
+  urls:OboeURL, mode:"auto", activeSetting:"auto", requestMode:nil,forceMode:nil,autoFallback:true, activeMode:"direct",
+  helperURL:"", helperContactURL:nil, helperReached:nil, active:nil, activeID:nil, sink:nil, requestURL:nil, pending:nil,
+  deadlineSerial:0, stage:"document", imageDoc:nil, imageMode:"direct", imageWidth:320, imageHeight:240,
+  imageApproved:nil, imageFollow:nil,directImageTooLarge:nil, triedHelper:nil,triedDirect:nil,fallbackDoc:nil,
+  refreshCount:0,sessionID:"", preparedDoc:nil,inlinePicture:nil,
+  HelperTarget:func(url,receiver) begin
+    local target:=helperURL&"/fetch?url="&receiver:Escape(url)&"&bundle=1&images=";
+    if receiver.autoImages then target:=target&"1&pair=1" else target:=target&"0";
+    target:=target&"&width="&NumberStr(receiver.imageWidth)&"&height="&NumberStr(receiver.imageHeight);
+    if receiver.presenter then target:=target&"&previewWidth="&NumberStr(Min(kOboeLimits.preview_width,receiver.presenter.width-28))&
+      "&previewHeight="&NumberStr(receiver.presenter.reader.viewBounds.bottom-receiver.presenter.reader.viewBounds.top-8)&"&previewSiteMenu=1";
+    if receiver.presenter then target:=target&"&fitWidth="&NumberStr(receiver.presenter.width-8)&"&fitHeight="&NumberStr(receiver.presenter.reader.viewBounds.bottom-receiver.presenter.reader.viewBounds.top);
+    target&"&reading=1&imageLinks=1&imageChoices=1&imageFollow=1&textBudget="&NumberStr(OboeMemory:Budget())&"&clientVersion="&kOboeRelease.version&"&session="&sessionID;
+  end,
+  ImageJob:func(doc) begin
+    if doc.selectedImage=nil then return nil;
+    local ref:=doc.selectedImage.storageRef;
+    if IsString(ref) and StrLen(ref)=43 and StrPos(ref,"oboe-image:",0)=0 then return SubStr(ref,11,32);
+    return nil;
+  end,
+  FitPicture:func(doc) begin
+    self.imageWidth:=sink.imageWidth; self.imageHeight:=sink.imageHeight;
+    if not inlinePicture and sink.presenter and doc.selectedImage and Length(doc.blocks)=0 and Length(doc.forms)=0 and Length(doc.links)=0 then begin
+      self.imageWidth:=Min(320,sink.presenter.width-8);
+      self.imageHeight:=Min(365,sink.presenter.reader.viewBounds.bottom-sink.presenter.reader.viewBounds.top);
+    end;
+  end,
+  HelperDocument:func(response,completed) begin
+    local bytes:=response.body; local start:=0; local wl:=Length(bytes); local il:=0;
+    if Length(bytes)>=4 and ExtractByte(bytes,0)=79 and ExtractByte(bytes,1)=66 and ExtractByte(bytes,2)=80 and ExtractByte(bytes,3)=50 then begin
+      if Length(bytes)<12 then wire:Fail("Truncated page bundle");
+      wl:=ExtractLong(bytes,4); il:=ExtractLong(bytes,8);
+      if wl<1 or wl>kOboeLimits.helper_newton_wire_bytes or il<0 or il>kOboeLimits.helper_page_raster_bytes or 12+wl+il<>Length(bytes) then wire:Fail("Invalid page bundle lengths");
+      start:=12;
+    end else if wl>kOboeLimits.helper_newton_wire_bytes then wire:Fail("Helper page exceeds the wire limit");
+    local doc:=wire:Decode(completed:UTF8Range(bytes,start,wl)); doc.receivedBytes:=Length(bytes);
+    if not urls:Exact(doc.sourceURL,requestURL) then wire:Fail("Helper returned a different source URL");
+    if il>0 then begin
+      if Stats()<il+kOboeLimits.heap_reserve then GC();
+      if sink.presenter then sink.presenter:Rendering("image");
+      if StrEqual(stage,"image") and imageDoc then self:FitPicture(imageDoc) else self:FitPicture(doc);
+      local codec:={_proto:rasterPrototype}; doc.raster:=codec:DecodeRange(bytes,start+wl,il,imageWidth,imageHeight);
+      doc.imageState:="ready"; doc.imageMessage:=""; doc.imageHelper:=true; doc.imageBytes:=il;
+    end else if self:ImageJob(doc) then doc.helperImagePending:=true;
+    doc;
+  end,
+  IsHelperOrigin:func(url) begin
+    if StrLen(helperURL)=0 then return nil;
+    local target:=urls:Parse(url); local helper:=urls:Parse(helperURL);
+    urls:Exact(target.scheme,helper.scheme) and urls:Exact(target.authority,helper.authority);
+  end,
+  NoteHelperResponse:func(response) begin
+    if StrLen(helperURL)>0 and IsString(response.sourceURL) then
+      try begin if self:IsHelperOrigin(response.sourceURL) then begin
+        self.helperContactURL:=helperURL; self.helperReached:=response.status>=100;
+      end; end onexception |evt| do nil;
+  end,
+  HelperStatus:func() begin
+    if StrLen(helperURL)=0 then return "Not configured";
+    if helperContactURL=nil or not urls:Exact(helperContactURL,helperURL) then return "Not checked";
+    if helperReached then "Reached last try" else "Last try failed";
+  end,
+  HelperAllowed:func(url) begin
+    if StrLen(helperURL)=0 or urls:IsLocal(url) then return nil;
+    local target:=urls:Parse(url); local helper:=urls:Parse(helperURL);
+    not (urls:Exact(target.scheme,helper.scheme) and urls:Exact(target.authority,helper.authority));
+  end,
+  HTTPProgress:func(message,received,expected,id) begin
+    if id<>activeID or sink=nil or sink.presenter=nil or preparedDoc then return nil;
+    if sink.presenter.metrics then sink.presenter.metrics:Sample();
+    local label:="Direct HTTP"; if StrEqual(activeMode,"helper") then label:="PC helper";
+    if StrEqual(stage,"package") then label:="Package download";
+    if StrEqual(stage,"image") then begin label:="Direct image"; if StrEqual(imageMode,"helper") then label:="Helper image"; end;
+    local text:=label&": "&message;
+    if received>0 then begin text:=text&" "&NumberStr((received+1023) div 1024)&" KiB"; if expected then text:=text&" / "&NumberStr((expected+1023) div 1024)&" KiB"; end;
+    sink.presenter:?TransferProgress(stage,message,received,expected);
+    sink.presenter:?ShowProgress(text);
+  end,
+  ErrorDocument:func(url,status,message) begin
+    {version:2,title:"Page unavailable",sourceURL:url,canonicalURL:url,status:status,fetchMode:activeMode,
+      blocks:[{id:"error",kind:"paragraph",styleHints:[],text:message,linkRefs:[]}],
+      links:[],forms:[],selectedImage:nil,warnings:[message]};
+  end,
+  Request:func(url,requestID,receiver) begin
+    self.activeSetting:=mode; if requestMode then self.activeSetting:=requestMode;
+    // Section identifiers only make sense in the helper's memory cache.
+    self.autoFallback:=StrEqual(mode,"auto") and not forceMode and StrPos(url,"#oboe-section=",0)=nil;
+
+    if StrPos(url,"http://fixtures.local/",0)=0 then begin
+      local doc:=nil;
+      if receiver.autoImages then doc:=self:LoadWithImage(url,receiver.imageWidth,receiver.imageHeight)
+      else begin doc:=self:Load(url); if doc.selectedImage then begin doc.imageState:="deferred"; doc.imageMessage:="Automatic images are off. Tap Load image."; end; end;
+      return receiver:AcceptDocument(doc,requestID);
+    end;
+    self.refreshCount:=0; self.activeID:=requestID; self.requestURL:=url; self.sink:=receiver;
+    self:ArmDeadline(requestID,nil);
+    if active and not active.done then begin
+      // Let NIE finish cleanup; retain only the newest queued navigation.
+      self.pending:={url:url,id:requestID,receiver:receiver}; return nil;
+    end;
+    self.pending:=nil; self.triedHelper:=nil; self.triedDirect:=nil; self.fallbackDoc:=nil; self.activeMode:="direct"; self.stage:="document"; self.preparedDoc:=nil; self.imageDoc:=nil; self.imageApproved:=nil;
+    GC();
+    local target:=url; local maximum:=kOboeLimits.document_bytes;
+    try begin
+      local parts:=urls:Parse(url);
+      if not wire:Contains(["auto","direct","helper"],activeSetting) then wire:Fail("Unknown browsing mode");
+      if not urls:IsLocal(url) and not self:IsHelperOrigin(url) and (StrPos(url,"#oboe-section=",0)<>nil or StrEqual(activeSetting,"helper") or (StrEqual(activeSetting,"auto") and (StrEqual(parts.scheme,"https") or StrLen(helperURL)>0))) then begin
+        self.activeMode:="helper";
+        if StrLen(helperURL)=0 then wire:Fail("Start Oboe Helper on your computer. Enter its address in Preferences, then tap Try again.");
+        target:=self:HelperTarget(url,receiver); maximum:=kOboeLimits.helper_page_bundle_bytes;
+      end else if StrEqual(parts.scheme,"https") then begin
+        OboeTimers:Cancel(self,'pageTimer); self.sink:=nil;
+        return receiver:AcceptDocument(self:ErrorDocument(url,"unsupportedContent","For HTTPS, choose Auto in Preferences and enter the address shown by Oboe Helper. Then tap Try again."),requestID);
+      end;
+      self.triedHelper:=StrEqual(activeMode,"helper"); self.triedDirect:=not triedHelper;
+      self.active:={_proto:driverPrototype,allowPartial:StrEqual(activeMode,"direct"),documentRequest:StrEqual(activeMode,"direct")};
+      active.pair:=triedHelper and receiver.autoImages;
+      if autoFallback and StrEqual(activeMode,"helper") then active.connectSeconds:=kOboeLimits.connect_seconds;
+      active:Get(target,requestID,self,maximum);
+    end onexception |evt| do begin
+      local message:="Unable to start navigation";
+      if IsString(CurrentException().message) then message:=CurrentException().message;
+      OboeTimers:Cancel(self,'pageTimer); self.sink:=nil; receiver:AcceptDocument(self:ErrorDocument(url,"networkError",message),requestID);
+    end;
+  end,
+  ArmDeadline:func(id,seconds) begin
+    if seconds=nil then seconds:=kOboeLimits.request_seconds;
+    self.deadlineSerial:=deadlineSerial+1;
+    OboeTimers:Arm(self,'pageTimer,'RequestDeadline,[id,deadlineSerial],seconds*1000);
+  end,
+  PackageSpace:func(bytes) OboePackages:Prepare(bytes,sink.presenter),
+  PackageStarted:func(id) begin
+    if id<>activeID or sink=nil then return nil;
+    self.stage:="package"; self:ArmDeadline(id,kOboeLimits.package_request_seconds);
+    self:HTTPProgress("Receiving package",0,nil,id);
+  end,
+  RequestDeadline:func(id,serial) begin
+    if id<>activeID or sink=nil or serial<>deadlineSerial then return nil;
+    if preparedDoc then begin
+      if preparedDoc.selectedImage=nil or (HasSlot(preparedDoc,'imageState) and not StrEqual(preparedDoc.imageState,"loading")) then return nil;
+      self.imageDoc:=preparedDoc; self.preparedDoc:=nil;
+      return self:ImageFailed("Image request deadline exceeded. Tap Retry.",id);
+    end;
+    self.pending:=nil;
+    if imageDoc then self:ImageFailed("Image request deadline exceeded",id)
+    else self:Deliver(self:ErrorDocument(requestURL,"networkError","Page request deadline exceeded"),id);
+  end,
+  Cancel:func(requestID) begin
+    if activeID=requestID then begin
+      OboeTimers:Cancel(self,'pendingTimer);
+      self.activeID:=nil; OboeTimers:Cancel(self,'pageTimer); self.sink:=nil; self.pending:=nil; self.imageDoc:=nil; self.preparedDoc:=nil; self.fallbackDoc:=nil;
+      if active and not active.drainingFigure and active.requestID=requestID then active:Cancel();
+    end;
+  end,
+  SchedulePending:func() begin
+    if pending then OboeTimers:Arm(self,'pendingTimer,'BeginPending,nil,500);
+  end,
+  BeginPending:func() begin
+    local work:=pending; self.pending:=nil;
+    if work and work.id=activeID then
+      if HasSlot(work,'document) then self:ResumeImage(work.document,work.id,work.receiver,work.approved)
+      else self:Request(work.url,work.id,work.receiver);
+  end,
+  DirectDocument:func(response,completed) begin
+    if response.error then begin
+      local status:="networkError"; if response.status=404 then status:="notFound";
+      return self:ErrorDocument(requestURL,status,response.error);
+    end;
+    if completed.bodyOnStore then begin
+      local item:=OboePackages:Save(response.body,response.finalURL);
+      return self:PackageDocument(response.finalURL,Length(response.body),item);
+    end;
+    local mime:=response.contentType;
+    if not IsString(mime) then mime:="";
+    local parts:=wire:Split(urls:Lower(mime),";"); mime:=urls:Trim(parts[0]);
+    if StrPos(mime,"image/",0)=0 then begin
+      local doc:={version:2,title:"Image",sourceURL:requestURL,canonicalURL:response.finalURL,status:"ok",fetchMode:"direct",
+        blocks:[],links:[],forms:[],warnings:[],selectedImage:{src:response.finalURL,alt:"",width:0,height:0,format:mime,storageRef:response.finalURL}};
+      return doc;
+    end;
+    if not wire:Contains(["text/html","application/xhtml+xml","text/plain"],mime) then
+      return self:ErrorDocument(requestURL,"unsupportedContent","Unsupported content type: "&mime);
+    self:HTTPProgress("Parsing page",0,nil,activeID);
+    local text:=nil; local partial:=HasSlot(response,'partial) and response.partial;
+    text:=completed:PageText(response.body,response.contentType,partial);
+    if partial and not StrEqual(mime,"text/plain") then begin
+      local lastOpen:=-1; local lastClose:=-1;
+      for at:=0 to StrLen(text)-1 do begin if text[at]=$< then lastOpen:=at; if text[at]=$> then lastClose:=at; end;
+      if lastOpen>lastClose then text:=SubStr(text,0,lastOpen);
+    end;
+    if StrLen(text)>0 and Ord(text[0])=65279 then text:=SubStr(text,1,StrLen(text)-1);
+    local reducer:={_proto:reducerPrototype}; local doc:=nil;
+    if StrEqual(mime,"text/plain") then begin
+      doc:=reducer:Decode("",response.finalURL); local value:=reducer:Normalize(text,true);
+      if StrLen(value)>0 then AddArraySlot(doc.blocks,{id:"b1",kind:"preformatted",text:value,styleHints:["pre"],linkRefs:[]});
+    end else begin
+      // The UNNA archive and Apache mirrors are almost entirely directory
+      // links. Avoid constructing hundreds of padded table cells on the PDA.
+      if StrPos(response.finalURL,"http://www.unna.org/view.php?",0)=0 or
+          (StrPos(response.finalURL,"/unna/",0)<>nil and StrPos(text,"<title>Index of /unna",0)<>nil) then
+        doc:=reducer:Directory(text,response.finalURL);
+      if doc=nil then doc:=reducer:Decode(text,response.finalURL);
+    end;
+    if partial then begin
+      AddArraySlot(doc.blocks,{id:"oboe-partial",kind:"paragraph",styleHints:["body"],text:"Partial page: remaining content exceeds Newton limits.",linkRefs:[]});
+      AddArraySlot(doc.warnings,"Partial page: Newton download limit reached."); doc.partial:=true;
+    end;
+    if HasSlot(doc,'figures) then begin doc.selectedImage:=nil; if HasSlot(doc,'alternateImages) then wire:DropSlot(doc,'alternateImages); end;
+    doc.sourceURL:=requestURL; doc.receivedBytes:=Length(response.body);
+    if not StrEqual(requestURL,response.finalURL) then doc.status:="redirected";
+    doc;
+  end,
+  PackageDocument:func(url,size,item) begin
+    local doc:=self:ErrorDocument(requestURL,"ok","Package saved to your In Box.");
+    local line:="Open In/Out Box to put it away, assuming you also have installed IC/VC.";
+    local link:={id:"icvc",blockID:"install",kind:"page",label:"IC/VC",start:StrPos(line,"IC/VC",0),length:5,
+      href:"http://www.unna.org/view.php?/drivers/irda/ICVC0.5.2"};
+    doc.warnings:=[]; doc.links:=[link];
+    AddArraySlot(doc.blocks,{id:"install",kind:"paragraph",styleHints:[],text:line,linkRefs:["icvc"],spans:[link]});
+    doc.inboxItem:=item; doc.title:="Package downloaded"; doc.canonicalURL:=url; doc.receivedBytes:=size;
+    doc;
+  end,
+  StartPackage:func(doc,id) begin
+    self.stage:="package"; self:ArmDeadline(id,nil);
+    self.active:={_proto:driverPrototype,storeBody:true};
+    active:Get(helperURL&"/download?url="&sink:Escape(doc.downloadURL),id,self,kOboeLimits.package_download_bytes);
+  end,
+  Deliver:func(doc,id) begin
+    local receiver:=sink; OboeTimers:Cancel(self,'pageTimer); self.sink:=nil; self.imageDoc:=nil;
+    if receiver and id=activeID then receiver:AcceptDocument(doc,id);
+  end,
+  ImageFailed:func(message,id) begin
+    local doc:=imageDoc; if doc=nil then return nil;
+    doc.imageState:="error"; doc.imageMessage:=message; doc.raster:=nil;
+    self:Deliver(doc,id);
+  end,
+  DeferImage:func(message,id) begin
+    local doc:=imageDoc; doc.raster:=nil; doc.imageState:="deferred"; doc.imageMessage:=message;
+    self:Deliver(doc,id);
+  end,
+  RequestImage:func(doc,id,receiver) self:ResumeImage(doc,id,receiver,true),
+  ResumeImage:func(doc,id,receiver,approved) begin
+    self.activeID:=id; self.sink:=receiver; self.requestURL:=doc.sourceURL;
+    self.imageDoc:=doc;
+    self:ArmDeadline(id,nil);
+    if active and not active.done then begin self.pending:={document:doc,id:id,receiver:receiver,approved:approved}; return nil; end;
+    self.activeMode:=doc.fetchMode; self.imageApproved:=approved;
+    if receiver.presenter then receiver.presenter:ShowProgress("Loading image...");
+    self:StartImage(doc,id);
+  end,
+  StartImage:func(doc,id) begin
+    if HasSlot(doc,'imageState) and (StrEqual(doc.imageState,"ready") or StrEqual(doc.imageState,"error")) and not imageApproved then return self:Deliver(doc,id);
+    if doc.selectedImage=nil then return self:Deliver(doc,id);
+    if not sink.autoImages and not imageApproved then return self:DeferImage("Automatic images are off. Tap Load image.",id);
+    self:FitPicture(doc);
+    if sink.updatingImage and HasSlot(doc,'imageSlotWidth) then begin self.imageWidth:=doc.imageSlotWidth; self.imageHeight:=doc.imageSlotHeight; end;
+    if StrPos(doc.sourceURL,"http://fixtures.local/",0)=0 then begin
+      foreach item in images do if urls:Exact(item[0],doc.selectedImage.src) then begin
+        try begin local codec:={_proto:gifPrototype}; doc.raster:=codec:Decode(item[1],imageWidth,imageHeight); doc.imageState:="ready"; end
+        onexception |evt| do begin doc.imageState:="error"; doc.imageMessage:="Unable to decode bundled image."; end;
+        return self:Deliver(doc,id);
+      end;
+      return self:ImageFailed("No native raster is bundled for this image.",id);
+    end;
+    self.imageDoc:=doc; self.stage:="image"; self.imageMode:=activeMode; self.imageFollow:=nil; self:ArmDeadline(id,nil);
+    self.directImageTooLarge:=nil;
+    if urls:IsLocal(doc.sourceURL) then self.imageMode:="direct";
+    OboeDiagnostics:Log("OBOE_IMAGE_REQUEST "&NumberStr(id));
+    try begin
+      local job:=self:ImageJob(doc);
+      if job and not imageApproved and StrEqual(activeMode,"helper") then begin
+        self.imageFollow:=true; self.imageMode:="helper";
+        self.active:={_proto:driverPrototype};
+        return active:Get(helperURL&"/image?image_token="&sink:Escape(job),id,self,kOboeLimits.helper_page_bundle_bytes);
+      end;
+      local source:=doc.selectedImage.src; local parts:=urls:Parse(source);
+      if not self:HelperAllowed(doc.sourceURL) and wire:Contains(["jpg","jpeg","png","image/jpeg","image/png"],doc.selectedImage.format) then begin
+        if urls:IsLocal(doc.sourceURL) then wire:Fail("Local JPEG/PNG needs a native decoder. Local pages do not use the helper.");
+        wire:Fail("JPEG and PNG images need the PC helper. Configure it in i > Prefs.");
+      end;
+      if self:HelperAllowed(doc.sourceURL) and not StrEqual(doc.selectedImage.format,"gif") and not StrEqual(doc.selectedImage.format,"image/gif") then self.imageMode:="helper";
+      if StrEqual(imageMode,"direct") and StrEqual(parts.scheme,"https") then begin
+        if autoFallback and self:HelperAllowed(requestURL) then self.imageMode:="helper"
+        else wire:Fail("HTTPS images need a configured helper in Auto mode.");
+      end;
+      local target:=source;
+      if StrEqual(imageMode,"helper") then target:=helperURL&"/image?url="&sink:Escape(source)&
+        "&width="&NumberStr(imageWidth)&"&height="&NumberStr(imageHeight);
+      if (inlinePicture or imageHeight>240) and StrEqual(imageMode,"helper") then target:=target&"&figure=1";
+      self.active:={_proto:driverPrototype};
+      if StrEqual(imageMode,"direct") and not imageApproved then active.autoByteLimit:=kOboeLimits.direct_image_auto_bytes;
+      active:Get(target,id,self,kOboeLimits.image_bytes);
+    end onexception |evt| do begin
+      local message:="Unable to load image";
+      if IsString(CurrentException().message) then message:=CurrentException().message;
+      self:ImageFailed(message,id);
+    end;
+  end,
+  ImageComplete:func(response,id,completed) begin
+    try begin
+      if imageFollow then begin
+        self.imageFollow:=nil;
+        if response.error then return self:ImageFailed("Image unavailable. Tap Retry.",id);
+        local image:=self:HelperDocument(response,completed);
+        if not HasSlot(image,'raster) or image.raster=nil or image.selectedImage=nil then
+          return self:ImageFailed("Image unavailable. Tap Retry.",id);
+        imageDoc.selectedImage:=image.selectedImage; imageDoc.raster:=image.raster;
+        imageDoc.imageHelper:=true; imageDoc.imageBytes:=image.imageBytes;
+        imageDoc.imageState:="ready"; imageDoc.imageMessage:="";
+        if HasSlot(imageDoc,'imageChoices) then wire:DropSlot(imageDoc,'imageChoices);
+        if HasSlot(image,'alternateImages) then imageDoc.alternateImages:=image.alternateImages;
+        return self:Deliver(imageDoc,id);
+      end;
+      if StrEqual(imageMode,"helper") and response.error and autoFallback and StrEqual(activeMode,"direct") then begin
+        if directImageTooLarge then return self:ImageFailed("Helper unavailable; the original exceeds Newton's limits.",id);
+        return self:DeferImage("Helper unavailable. Try loading this image directly within Newton limits?",id);
+      end;
+      if StrEqual(imageMode,"direct") and not imageApproved and autoFallback and self:HelperAllowed(requestURL) and
+          ((HasSlot(response,'needsApproval) and response.needsApproval) or (response.error and StrEqual(response.error,"Response exceeds byte limit"))) then begin
+        if HasSlot(response,'expectedBytes) and response.expectedBytes and response.expectedBytes>kOboeLimits.image_bytes then self.directImageTooLarge:=true;
+        return self:AssistImage(id);
+      end;
+      if HasSlot(response,'needsApproval) and response.needsApproval then begin
+        local message:="This image exceeds the small-image budget. Load it on this Newton?";
+        if response.expectedBytes then message:=NumberStr((response.expectedBytes+1023) div 1024)&" KiB image. Load it on this Newton?";
+        return self:DeferImage(message,id);
+      end;
+      if response.error then wire:Fail(response.error);
+      if response.redirectURL then begin
+        if StrEqual(imageMode,"direct") and autoFallback and self:HelperAllowed(requestURL) then begin
+          self.imageMode:="helper"; self.active:={_proto:driverPrototype};
+          active:Get(helperURL&"/image?url="&sink:Escape(imageDoc.selectedImage.src)&
+            "&width="&NumberStr(imageWidth)&"&height="&NumberStr(imageHeight),id,self,kOboeLimits.image_bytes);
+          return nil;
+        end;
+        wire:Fail("This image redirects to unsupported HTTPS.");
+      end;
+      if StrEqual(imageMode,"direct") and not imageApproved and autoFallback and self:HelperAllowed(requestURL) and
+          (Length(response.body)<3 or ExtractByte(response.body,0)<>71 or ExtractByte(response.body,1)<>73 or ExtractByte(response.body,2)<>70) then return self:AssistImage(id);
+      local codec:=nil;
+      if StrEqual(imageMode,"helper") then codec:={_proto:rasterPrototype}
+      else codec:={_proto:gifPrototype};
+      if StrEqual(imageMode,"direct") and not imageApproved and Length(response.body)>=10 and
+          ExtractByte(response.body,0)=71 and ExtractByte(response.body,1)=73 and ExtractByte(response.body,2)=70 then begin
+        local w:=ExtractByte(response.body,6)+256*ExtractByte(response.body,7);
+        local h:=ExtractByte(response.body,8)+256*ExtractByte(response.body,9);
+        if h>0 and w>kOboeLimits.image_source_pixels div h then begin
+          if autoFallback and self:HelperAllowed(requestURL) then begin self.directImageTooLarge:=true; return self:AssistImage(id); end;
+          wire:Fail("Image dimensions exceed Newton limit. Use the helper.");
+        end;
+        if h>0 and w>kOboeLimits.direct_image_auto_pixels div h then
+          if autoFallback and self:HelperAllowed(requestURL) then return self:AssistImage(id)
+          else return self:DeferImage(NumberStr(w)&" x "&NumberStr(h)&" image. Decode it on this Newton?",id);
+      end;
+      imageDoc.imageHelper:=StrEqual(imageMode,"helper"); imageDoc.imageBytes:=Length(response.body);
+      if sink.presenter then sink.presenter:Rendering("image");
+      imageDoc.raster:=codec:Decode(response.body,imageWidth,imageHeight);
+      imageDoc.imageState:="ready"; imageDoc.imageMessage:="";
+      self:Deliver(imageDoc,id);
+    end onexception |evt| do begin
+      local message:="Unable to decode image";
+      if IsString(CurrentException().message) then message:=CurrentException().message;
+      self:ImageFailed(message,id);
+    end;
+  end,
+  AssistImage:func(id) begin
+    self.imageMode:="helper"; self.active:={_proto:driverPrototype};
+    local target:=helperURL&"/image?url="&sink:Escape(imageDoc.selectedImage.src)&
+      "&width="&NumberStr(imageWidth)&"&height="&NumberStr(imageHeight);
+    if inlinePicture or imageHeight>240 then target:=target&"&figure=1";
+    active:Get(target,id,self,kOboeLimits.image_bytes);
+  end,
+  AssistDocument:func(id) begin
+    self.triedHelper:=true; self.activeMode:="helper"; self:HTTPProgress("Preparing page",0,nil,id);
+    self.active:={_proto:driverPrototype,connectSeconds:kOboeLimits.connect_seconds}; active:Get(self:HelperTarget(requestURL,sink),id,self,kOboeLimits.helper_page_bundle_bytes);
+  end,
+  DirectFallback:func(id) begin
+    self.triedDirect:=true; self.activeMode:="direct"; self:HTTPProgress("Helper unavailable; connecting directly",0,nil,id);
+    self.active:={_proto:driverPrototype,allowPartial:true,documentRequest:true}; active:Get(requestURL,id,self,kOboeLimits.document_bytes);
+  end,
+  HTTPReady:func(response,id,completed) begin
+    local m:=nil;
+    if id=activeID and sink and sink.presenter and sink.presenter.metrics and sink.presenter.metrics.current then begin
+      m:=sink.presenter.metrics.current;
+      if m.id=id then begin
+        m.arrival:=Ticks()-m.start;
+        if StrEqual(stage,"document") and completed.firstHeaderTick and completed.headersTick then begin
+          if completed.lookupTick and completed.connectTick then begin
+            m.lookup:=completed.connectTick-completed.lookupTick;
+            m.connect:=completed.connectedTick-completed.connectTick;
+          end;
+          m.first:=completed.firstHeaderTick-completed.sentTick;
+          m.headers:=completed.headersTick-completed.firstHeaderTick;
+          m.transfer:=Ticks()-completed.headersTick;
+        end;
+      end;
+    end;
+    if id<>activeID or sink=nil or response.error or response.redirectURL or completed.bodyOnStore then return nil;
+    if StrEqual(stage,"image") and imageFollow and response.status=200 then begin
+      self:NoteHelperResponse(response);
+      self:ImageComplete(response,id,completed);
+      return true;
+    end;
+    if not StrEqual(stage,"document") then return nil;
+    // The endpoint remains owned and busy until its normal close callback.
+    // Document or paired image presentation moves ahead of disconnect/unbind/dispose.
+    try begin
+      local doc:=nil;
+      local decodeStart:=Ticks();
+      if StrEqual(activeMode,"helper") then doc:=self:HelperDocument(response,completed)
+      else doc:=self:DirectDocument(response,completed);
+      if m and m.id=id then m.decode:=Ticks()-decodeStart;
+      if HasSlot(doc,'refreshURL) or HasSlot(doc,'downloadURL) or not wire:Contains(["ok","redirected"],doc.status) then return nil;
+      if HasSlot(doc,'partial) and doc.partial and autoFallback and self:HelperAllowed(requestURL) and not triedHelper then return nil;
+      self.preparedDoc:=doc;
+      if doc.selectedImage and not HasSlot(doc,'imageState) then begin
+        if sink.autoImages then doc.imageState:="loading" else begin doc.imageState:="deferred"; doc.imageMessage:="Automatic images are off. Tap Load image."; end;
+      end;
+      sink:AcceptDocument(doc,id);
+      if completed.canFollow and sink.autoImages and StrEqual(activeMode,"helper") and self:IsHelperOrigin(response.sourceURL) then begin
+        local ticket:=self:ImageJob(doc);
+        if ticket then begin
+          completed.followPath:=completed:ParseURL(helperURL&"/image?image_token="&sink:Escape(ticket)).path;
+          self.imageDoc:=doc; self.preparedDoc:=nil; self.stage:="image";
+          self.imageFollow:=true; self.imageMode:="helper"; self.imageWidth:=sink.imageWidth; self.imageHeight:=sink.imageHeight;
+          self:ArmDeadline(id,nil); OboeDiagnostics:Log("OBOE_IMAGE_REQUEST "&NumberStr(id));
+        end;
+      end;
+      OboeDiagnostics:Log("OBOE_PAGE_BEFORE_DISPOSE "&NumberStr(id));
+      return true;
+    end onexception |evt| do self.preparedDoc:=nil;
+  end,
+  HTTPComplete:func(response,requestID) begin
+    local completed:=active; self.active:=nil;
+    if requestID<>activeID or not sink then begin
+      self:SchedulePending();
+      return nil;
+    end;
+    self:NoteHelperResponse(response);
+    if StrEqual(stage,"image") then return self:ImageComplete(response,requestID,completed);
+    if StrEqual(stage,"package") then begin
+      local doc:=nil;
+      try begin
+        if response.error then wire:Fail(response.error);
+        local item:=OboePackages:Save(response.body,requestURL); doc:=self:PackageDocument(requestURL,Length(response.body),item);
+      end onexception |evt| do doc:=self:ErrorDocument(requestURL,"networkError","Package download failed: "&CurrentException().message);
+      return self:Deliver(doc,requestID);
+    end;
+    local doc:=preparedDoc; local presented:=doc<>nil; self.preparedDoc:=nil;
+    if autoFallback and StrEqual(activeMode,"helper") and response.error then begin
+      if fallbackDoc then return self:StartImage(fallbackDoc,requestID);
+      if not triedDirect and StrEqual(urls:Parse(requestURL).scheme,"http") then return self:DirectFallback(requestID);
+    end;
+    try begin
+      if doc=nil then self:HTTPProgress("Parsing page",0,nil,requestID);
+      if doc then nil
+      else if StrEqual(activeMode,"direct") and response.redirectURL then begin
+        if autoFallback and self:HelperAllowed(requestURL) then begin
+          // Re-fetch the original URL through the helper so its five-hop limit
+          // covers the complete chain. The original page deadline still applies.
+          self.activeMode:="helper"; self.active:={_proto:driverPrototype};
+          active:Get(self:HelperTarget(requestURL,sink),requestID,self,kOboeLimits.helper_page_bundle_bytes);
+          return nil;
+        end;
+        doc:=self:ErrorDocument(requestURL,"unsupportedContent","This redirect requires HTTPS assistance. Configure a helper and use Auto mode.");
+      end else if StrEqual(activeMode,"direct") then doc:=self:DirectDocument(response,completed)
+      else begin
+        if response.error then wire:Fail(response.error);
+        doc:=self:HelperDocument(response,completed);
+      end;
+    end onexception |evt| do begin
+      OboeDiagnostics:Log("OBOE_PAGE_EXCEPTION "&SymbolName(CurrentException().name));
+      if IsFrame(CurrentException().data) then foreach key,value in CurrentException().data do OboeDiagnostics:Log(SymbolName(key)&"="&SPrintObject(value));
+      local message:="Unable to read the page response";
+      if IsString(CurrentException().message) then message:=CurrentException().message;
+      local status:="parseError"; if response.error then status:="networkError";
+      if StrEqual(activeMode,"helper") and response.error and response.status=0 then
+        message:="No response from Oboe Helper at "&helperURL&". Check the PC dashboard address, private network access and Newton connection. "&message;
+      doc:=self:ErrorDocument(requestURL,status,message);
+    end;
+    if HasSlot(doc,'refreshURL) and StrEqual(activeMode,"direct") then begin
+      local target:=doc.refreshURL;
+      if refreshCount>=3 or urls:Exact(target,doc.canonicalURL) then
+        return self:Deliver(self:ErrorDocument(requestURL,"networkError","Page refresh loop."),requestID);
+      if StrPos(target,"http://",0)=0 and not self:IsHelperOrigin(target) then begin
+        self.refreshCount:=refreshCount+1;
+        self.active:={_proto:driverPrototype,allowPartial:true,documentRequest:true};
+        active:Get(target,requestID,self,kOboeLimits.document_bytes); return nil;
+      end;
+      if StrPos(target,"https://",0)=0 then begin
+        if autoFallback and self:HelperAllowed(requestURL) then begin
+          self.activeMode:="helper"; self.active:={_proto:driverPrototype};
+          active:Get(self:HelperTarget(requestURL,sink),requestID,self,kOboeLimits.helper_page_bundle_bytes);
+          return nil;
+        end;
+        return self:Deliver(self:ErrorDocument(target,"unsupportedContent","This redirect needs the HTTPS helper."),requestID);
+      end;
+    end;
+    if autoFallback and self:HelperAllowed(requestURL) and StrEqual(activeMode,"direct") and not triedHelper and
+        ((HasSlot(doc,'partial) and doc.partial) or not wire:Contains(["ok","redirected"],doc.status)) then begin
+      self.fallbackDoc:=doc; return self:AssistDocument(requestID);
+    end;
+    if autoFallback and StrEqual(activeMode,"helper") and StrEqual(doc.status,"networkError") then begin
+      if fallbackDoc then return self:StartImage(fallbackDoc,requestID);
+      if not triedDirect and StrEqual(urls:Parse(requestURL).scheme,"http") then return self:DirectFallback(requestID);
+    end;
+    if presented and (doc.selectedImage=nil or (HasSlot(doc,'imageState) and not StrEqual(doc.imageState,"loading"))) then begin
+      // Cleanup must not rebuild a page the user is already reading or editing.
+      OboeTimers:Cancel(self,'pageTimer); self.sink:=nil; self.imageDoc:=nil; return nil;
+    end;
+    if HasSlot(doc,'downloadURL) then return self:StartPackage(doc,requestID);
+    if doc.selectedImage and not (HasSlot(doc,'imageState) and (StrEqual(doc.imageState,"ready") or StrEqual(doc.imageState,"error"))) and (sink.autoImages or imageApproved) then begin
+      doc.imageState:="loading"; if not presented then sink:AcceptDocument(doc,requestID);
+      self:HTTPProgress("Loading image",0,nil,requestID);
+    end;
+    self:StartImage(doc,requestID);
+  end,
+};

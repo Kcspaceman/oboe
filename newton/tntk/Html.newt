@@ -1,0 +1,506 @@
+// Bounded HTML subset reducer. The output is the same Document used by wire v2.
+// Parsing runs on the Newton; the helper is not involved in direct mode.
+OboeHTML := {
+  wire:OboeWire, urls:OboeURL, limits:kOboeLimits, entities:kOboeEntities,
+  doc:nil, blocks:nil, anchors:nil, labels:nil, currentForm:nil,
+  titleText:"", inTitle:nil, ignored:nil, baseURL:nil,
+  blockCount:0, linkCount:0, formCount:0, fieldCount:0, imageScore:-2,
+  fieldsByID:nil, pendingLabels:nil,
+  Fail:func(message) wire:Fail(message),
+  Warn:func(message) begin if not wire:Contains(doc.warnings,message) then AddArraySlot(doc.warnings,message); end,
+  Space:func(code) (code>=9 and code<=13) or code=32 or code=160,
+  Normalize:func(value,preserve) self:NormalizeRuns(value,preserve,nil),
+  NormalizeRuns:func(value,preserve,runs) begin
+    if preserve then begin
+      local first:=0; local last:=StrLen(value);
+      while first<last and value[first]=$\n do first:=first+1;
+      while last>first and value[last-1]=$\n do last:=last-1;
+      if runs then foreach link in runs do link.start:=Max(0,link.start-first);
+      return SubStr(value,first,last-first);
+    end;
+    // Preserve source offsets and avoid building a copy of ordinary text.
+    local n:=StrLen(value); local clean:=n>0 and Ord(value[0])<>32 and Ord(value[n-1])<>32;
+    if clean then for j:=0 to n-1 do begin
+      local c:=Ord(value[j]);
+      if (c>=9 and c<=13) or c=160 or c=8232 or (c=32 and j>0 and Ord(value[j-1])=32) then begin clean:=nil; break; end;
+    end;
+    if clean then return value;
+    local result:=Clone(""); local space:=nil; local index:=0; local nextAt:=-1;
+    if runs and Length(runs)>0 then nextAt:=runs[0].start;
+    for i:=0 to StrLen(value)-1 do begin
+      while i=nextAt do begin
+        runs[index].start:=StrLen(result);
+        if space then runs[index].start:=StrLen(result)+1;
+        index:=index+1; nextAt:=-1;
+        if index<Length(runs) then nextAt:=runs[index].start;
+      end;
+      if Ord(value[i])=8232 then begin result:=result&"\n"; space:=nil; end
+      else if self:Space(Ord(value[i])) then space:=StrLen(result)>0 and result[StrLen(result)-1]<>$\n
+      else begin
+        if space then result:=result&" "; space:=nil;
+        result:=result&SubStr(value,i,1);
+      end;
+    end;
+    result;
+  end,
+  EntityText:func(value) begin
+    if StrPos(value,"&",0)=nil then return value;
+    local result:=Clone(""); local i:=0;
+    while i<StrLen(value) do begin
+      if value[i]=$& then begin
+        local last:=i+1;
+        while last<StrLen(value) and last-i<=34 and value[last]<>$; and
+          not self:Space(Ord(value[last])) and value[last]<>$& and value[last]<>$< do last:=last+1;
+        if last<StrLen(value) and value[last]=$; then begin
+          local name:=SubStr(value,i+1,last-i-1); local replacement:=nil;
+          if StrLen(name)>1 and name[0]=$# then begin
+            local start:=1; local radix:=10; local number:=0; local valid:=true;
+            if name[1]=$x or name[1]=$X then begin start:=2; radix:=16; end;
+            if start>=StrLen(name) then valid:=nil;
+            for j:=start to StrLen(name)-1 do begin
+              local digit:=Ord(name[j])-48;
+              if radix=16 and digit>9 then begin
+                digit:=Ord(name[j])-65+10;
+                if digit>15 then digit:=Ord(name[j])-97+10;
+              end;
+              if digit<0 or digit>=radix or number>1114111 then valid:=nil;
+              if valid then number:=number*radix+digit;
+            end;
+            if valid then begin
+              if number=0 or number>1114111 or (number>=55296 and number<=57343) then number:=65533;
+              if number<65536 then replacement:=Chr(number)
+              else begin number:=number-65536; replacement:=Chr(55296+number div 1024)&Chr(56320+number mod 1024); end;
+            end;
+          end else foreach entity in entities do if urls:Exact(entity[0],name) then replacement:=Chr(entity[1]);
+          if replacement<>nil then begin result:=result&replacement; i:=last+1; end
+          else begin result:=result&"&"; i:=i+1; end;
+        end else begin result:=result&"&"; i:=i+1; end;
+      end else begin
+        local amp:=StrPos(value,"&",i); if amp=nil then amp:=StrLen(value);
+        result:=result&SubStr(value,i,amp-i); i:=amp;
+      end;
+    end;
+    result;
+  end,
+  Attr:func(attrs,name,fallback) begin
+    foreach attr in attrs do if StrEqual(attr.name,name) then return attr.value;
+    fallback;
+  end,
+  Has:func(attrs,name) begin
+    foreach attr in attrs do if StrEqual(attr.name,name) then return true;
+    nil;
+  end,
+  Top:func(values) begin if Length(values)>0 then return values[Length(values)-1]; nil; end,
+  Current:func() self:Top(blocks),
+  fontStack:nil,lists:nil,styles:nil,faceCount:0,pictures:nil,
+  TrackFace:func(tag,opening) begin
+    if opening then begin
+      if Length(styles)<24 then begin
+        local mask:=1;
+        if StrEqual(tag,"em") or StrEqual(tag,"i") then mask:=2
+        else if StrEqual(tag,"u") then mask:=4 else if StrEqual(tag,"code") then mask:=8;
+        AddArraySlot(styles,[tag,mask]);
+      end;
+    end else if Length(styles)>0 and StrEqual(self:Top(styles)[0],tag) then SetLength(styles,Length(styles)-1);
+  end,
+  ReadFamily:func(tag,attrs) begin
+    local css:=urls:Lower(self:Attr(attrs,"style","")); local family:=nil;
+    if StrPos(css,"font-family",0)<>nil then begin
+      if StrPos(css,"sans",0)<>nil or StrPos(css,"arial",0)<>nil or StrPos(css,"helvetica",0)<>nil then family:="sans"
+      else if StrPos(css,"serif",0)<>nil or StrPos(css,"times",0)<>nil or StrPos(css,"georgia",0)<>nil then family:="serif";
+    end;
+    if Length(fontStack)<32 then begin
+      if family=nil and Length(fontStack)>0 then family:=self:Top(fontStack)[1];
+      AddArraySlot(fontStack,[tag,family]);
+    end;
+  end,
+  PushBlock:func(tag,kind,style) begin
+    if Length(blocks)>=64 then self:Fail("HTML nesting limit");
+    AddArraySlot(blocks,{tag:tag,kind:kind,style:style,preserve:StrEqual(tag,"pre"),text:Clone(""),linkRefs:[],spans:[]});
+  end,
+  FinishBlock:func() begin
+    local block:=self:Top(blocks); SetLength(blocks,Length(blocks)-1);
+    local text:=self:NormalizeRuns(block.text,block.preserve,block.spans);
+    if StrLen(text)=0 then return nil;
+    self.blockCount:=blockCount+1;
+    local id:="b"&NumberStr(blockCount); local valid:=[];
+    foreach link in block.spans do begin
+      local at:=StrPos(text,link.label,link.start);
+      if at<>nil then begin
+        link.start:=at; link.blockID:=id; link.length:=StrLen(link.label);
+        AddArraySlot(block.linkRefs,link.id); AddArraySlot(valid,link);
+      end else link.start:=0;
+    end;
+    local row:={id:id,kind:block.kind,styleHints:[block.style],text:text,linkRefs:block.linkRefs,spans:valid};
+    if Length(fontStack)>0 and self:Top(fontStack)[1] then AddArraySlot(row.styleHints,self:Top(fontStack)[1]);
+    if HasSlot(block,'faces) then begin
+      local marks:=[]; foreach face in block.faces do begin AddArraySlot(marks,{start:face[0]}); AddArraySlot(marks,{start:face[1]}); end;
+      self:NormalizeRuns(block.text,block.preserve,marks);
+      row.faces:=[];
+      for j:=0 to Length(block.faces)-1 do begin
+        local face:=block.faces[j]; local stop:=Min(StrLen(text),marks[j*2+1].start);
+        if stop>marks[j*2].start then AddArraySlot(row.faces,[marks[j*2].start,stop,face[2]]);
+      end;
+    end;
+    AddArraySlot(doc.blocks,row);
+    if Length(doc.blocks)>limits.blocks then self:Fail("HTML block limit");
+  end,
+  Data:func(value) begin
+    if ignored<>nil then return nil;
+    value:=self:EntityText(value);
+    if inTitle then begin self.titleText:=titleText&value; return nil; end;
+    local block:=self:Current();
+    if block=nil and StrLen(self:Normalize(value,nil))>0 then begin
+      self:PushBlock("oboeImplicit","paragraph","body"); block:=self:Current();
+    end;
+    if block<>nil and not (currentForm<>nil and Length(labels)>0) then begin
+      if Length(styles)>0 and faceCount<96 then begin
+        local mask:=0; foreach item in styles do mask:=BOr(mask,item[1]);
+        if not HasSlot(block,'faces) then block.faces:=[];
+        AddArraySlot(block.faces,[StrLen(block.text),StrLen(block.text)+StrLen(value),mask]); self.faceCount:=faceCount+1;
+      end;
+      block.text:=block.text&value;
+    end;
+    local anchor:=self:Top(anchors); if anchor<>nil then anchor.text:=anchor.text&value;
+    local label:=self:Top(labels); if label<>nil then label.text:=label.text&value;
+  end,
+  Dimension:func(value) begin
+    local i:=0;
+    while i<StrLen(value) and (Ord(value[i])<48 or Ord(value[i])>57) do i:=i+1;
+    if i=StrLen(value) then return 0;
+    local number:=0;
+    while i<StrLen(value) and Ord(value[i])>=48 and Ord(value[i])<=57 do begin
+      number:=Min(1000000,number*10+Ord(value[i])-48); i:=i+1;
+    end;
+    number;
+  end,
+  Input:func(attrs) begin
+    if currentForm=nil then return nil;
+    local kind:=urls:Lower(self:Attr(attrs,"type","text"));
+    if not wire:Contains(["text","password","hidden","checkbox","radio","submit"],kind) then begin
+      self:Warn("Encountered unsupported input type '"&kind&"'."); return nil;
+    end;
+    self.fieldCount:=fieldCount+1;
+    if fieldCount>limits.fields then self:Fail("HTML field limit");
+    local id:=self:Attr(attrs,"id",""); if StrLen(id)=0 then id:="field"&NumberStr(fieldCount);
+    local value:=self:Attr(attrs,"value","");
+    if not self:Has(attrs,"value") and wire:Contains(["checkbox","radio"],kind) then value:="on";
+    local field:={id:id,name:self:Attr(attrs,"name",""),type:kind,value:Clone(value),label:"",checked:nil};
+    if wire:Contains(["checkbox","radio"],kind) then field.checked:=self:Has(attrs,"checked");
+    AddArraySlot(currentForm.fields,field); AddArraySlot(fieldsByID,field);
+    local label:=self:Top(labels); if label<>nil then AddArraySlot(label.fields,field);
+    foreach pending in pendingLabels do if StrEqual(pending.id,id) then field.label:=pending.text;
+    if StrEqual(kind,"submit") and StrLen(currentForm.submitLabel)=0 then begin
+      currentForm.submitLabel:=value; if StrLen(value)=0 then currentForm.submitLabel:="Submit";
+    end;
+  end,
+  parsedBase:nil,
+  ResolveLink:func(reference) begin
+    if parsedBase=nil and (StrPos(baseURL,"http://",0)=0 or StrPos(baseURL,"https://",0)=0) then self.parsedBase:=urls:Parse(baseURL);
+    urls:ResolveParsed(baseURL,reference,parsedBase);
+  end,
+  StartTag:func(tag,attrs) begin
+    if ignored<>nil then return nil;
+    if wire:Contains(["script","style","iframe","video","audio","canvas","object","embed"],tag) then begin
+      if not StrEqual(tag,"embed") then self.ignored:=tag;
+      self:Warn("Dropped unsupported <"&tag&"> content."); return nil;
+    end;
+    if StrEqual(tag,"meta") and StrEqual(urls:Lower(self:Attr(attrs,"http-equiv","")),"refresh") then begin
+      local refresh:=urls:Trim(self:Attr(attrs,"content","")); local sep:=StrPos(refresh,";",0);
+      if sep<>nil and StrEqual(urls:Trim(SubStr(refresh,0,sep)),"0") then begin
+        local tail:=urls:Trim(SubStr(refresh,sep+1,StrLen(refresh)-sep-1));
+        if StrPos(urls:Lower(tail),"url=",0)=0 then begin
+          local location:=urls:Trim(SubStr(tail,4,StrLen(tail)-4));
+          if StrLen(location)>0 then doc.refreshURL:=self:ResolveLink(location);
+        end;
+      end;
+      return nil;
+    end;
+    if StrEqual(tag,"title") then begin self.inTitle:=true; return nil; end;
+    if StrEqual(tag,"base") then begin
+      local href:=self:Attr(attrs,"href","");
+      if StrLen(href)>0 then begin self.baseURL:=urls:Resolve(baseURL,href); self.parsedBase:=nil; end; return nil;
+    end;
+    if wire:Contains(["strong","b","em","i","mark","code","u"],tag) then return self:TrackFace(tag,true);
+    if StrEqual(tag,"ol") or StrEqual(tag,"ul") then begin
+      local num:=nil; if StrEqual(tag,"ol") then num:=self:Dimension(self:Attr(attrs,"start","1"));
+      if Length(lists)<32 then AddArraySlot(lists,{num:num});
+    end;
+    if wire:Contains(["tr","div","section","ul","ol"],tag) then begin
+      local previous:=self:Current();
+      if previous and StrEqual(previous.tag,"oboeImplicit") then self:FinishBlock();
+    end;
+    if (Length(fontStack)>0 or Length(attrs)>0) and wire:Contains(["html","body","article","section","div","blockquote","p","li","pre","h1","h2","h3","h4","h5","h6"],tag) then self:ReadFamily(tag,attrs);
+    local kind:=nil; local style:=nil;
+    if wire:Contains(["h1","h2","h3","h4","h5","h6"],tag) then begin kind:="heading"; style:=tag; end
+    else if StrEqual(tag,"p") then begin kind:="paragraph"; style:="body"; end
+    else if StrEqual(tag,"li") then begin kind:="listItem"; style:="list"; end
+    else if StrEqual(tag,"blockquote") then begin kind:="quote"; style:="quote"; end
+    else if StrEqual(tag,"pre") then begin kind:="preformatted"; style:="pre"; end
+    else if StrEqual(tag,"tr") then begin kind:="paragraph"; style:="tableRow"; end
+    else if StrEqual(tag,"figcaption") or StrEqual(tag,"caption") then begin kind:="paragraph"; style:="caption"; end;
+    if StrEqual(tag,"td") or StrEqual(tag,"th") then begin
+      local row:=self:Current();
+      if row and StrEqual(row.tag,"tr") then begin
+        if StrEqual(tag,"th") then row.style:="tableHead";
+        if HasSlot(row,'hasCell) then self:Data(" | "); row.hasCell:=true;
+      end;
+    end;
+    if kind and Length(attrs)>0 then begin
+      local cls:=urls:Lower(self:Attr(attrs,"class",""));
+      if StrPos(cls,"byline",0)<>nil or StrPos(cls,"author",0)<>nil then style:="byline"
+      else if StrPos(cls,"result",0)<>nil then style:="result"
+      else if StrPos(cls,"post-body",0)<>nil then style:="post";
+    end;
+    local current:=self:Current();
+    if current<>nil and (kind<>nil or StrEqual(tag,"form")) then
+      if StrEqual(current.tag,"oboeImplicit") or StrEqual(current.tag,tag) then self:FinishBlock();
+    if kind<>nil then begin
+      if StrEqual(tag,"p") and self:Current() and StrEqual(self:Current().kind,"quote") then kind:="quote";
+      self:PushBlock(tag,kind,style);
+      if StrEqual(tag,"li") then begin
+        local list:=self:Top(lists);
+        if list and list.num<>nil then begin self:Data(NumberStr(list.num)&". "); list.num:=list.num+1; end else self:Data("* ");
+      end;
+      return nil;
+    end;
+    if StrEqual(tag,"br") then begin
+      if current<>nil and current.preserve then self:Data("\n") else self:Data(""&Chr(8232));
+      return nil;
+    end;
+    if StrEqual(tag,"hr") then begin
+      current:=self:Current(); if current<>nil and StrEqual(current.tag,"oboeImplicit") then self:FinishBlock();
+      self.blockCount:=blockCount+1;
+      AddArraySlot(doc.blocks,{id:"b"&NumberStr(blockCount),kind:"rule",text:"",styleHints:["rule"],linkRefs:[]}); return nil;
+    end;
+    if StrEqual(tag,"a") then begin
+      if Length(anchors)>=64 then self:Fail("HTML anchor nesting limit");
+      AddArraySlot(anchors,{href:self:ResolveLink(self:Attr(attrs,"href","")),text:Clone("")}); return nil;
+    end;
+    if StrEqual(tag,"img") then begin
+      local width:=self:Dimension(self:Attr(attrs,"width","")); local height:=self:Dimension(self:Attr(attrs,"height",""));
+      if width=1 or height=1 then return nil;
+      local imagePath:=urls:Lower(self:Attr(attrs,"src",""));
+      if (StrPos(imagePath,"/icons/",0)<>nil or StrPos(imagePath,"/menu_icons/",0)<>nil) and width<=48 and height<=48 then return nil;
+      // Float multiplication avoids tagged-integer overflow for hostile dimensions.
+      local score:=-1; if width>0 and height>0 then score:=width*1.0*height;
+      if score>=0 or doc.selectedImage=nil or Length(pictures)<6 then begin
+        local src:=urls:Resolve(baseURL,self:Attr(attrs,"src",""));
+        local path:=wire:Split(wire:Split(src,"?")[0],"#")[0]; local dot:=nil;
+        for i:=0 to StrLen(path)-1 do begin if path[i]=$. then dot:=i; if path[i]=$/ then dot:=nil; end;
+        local format:="unknown"; if dot<>nil then format:=urls:Lower(SubStr(path,dot+1,StrLen(path)-dot-1));
+        local image:={src:src,alt:self:Attr(attrs,"alt",""),width:width,height:height,format:format,storageRef:src};
+        if Length(anchors)>0 then begin
+          local destination:=self:Top(anchors).href;
+          if StrPos(destination,"http://",0)=0 or StrPos(destination,"https://",0)=0 then image.tapURL:=destination;
+        end;
+        if Length(pictures)<6 and (width=0 or width>=24) and (height=0 or height>=24) and StrLen(src)<=1024 and
+           (StrPos(src,"http://",0)=0 or StrPos(src,"https://",0)=0) then begin
+          local duplicate:=nil; foreach prior in pictures do if urls:Exact(prior.src,src) then duplicate:=true;
+          if not duplicate then begin
+            local pic:=Clone(image); pic.afterID:="";
+            if Length(doc.blocks)>0 then pic.afterID:=self:Top(doc.blocks).id;
+            AddArraySlot(pictures,pic);
+          end;
+        end;
+        if score>imageScore then begin
+          if doc.selectedImage and doc.selectedImage.width>0 and doc.selectedImage.height>0 then begin
+            if not HasSlot(doc,'alternateImages) then doc.alternateImages:=[];
+            if Length(doc.alternateImages)<kOboeLimits.image_alternatives then AddArraySlot(doc.alternateImages,doc.selectedImage);
+          end;
+          self.imageScore:=score; doc.selectedImage:=image;
+        end else if score>0 then begin
+          if not HasSlot(doc,'alternateImages) then doc.alternateImages:=[];
+          if Length(doc.alternateImages)<kOboeLimits.image_alternatives then AddArraySlot(doc.alternateImages,image);
+        end;
+      end;
+      return nil;
+    end;
+    if StrEqual(tag,"form") then begin
+      self.formCount:=formCount+1;
+      local action:=self:Attr(attrs,"action",""); if StrLen(action)=0 then action:=doc.canonicalURL;
+      self.currentForm:={id:"f"&NumberStr(formCount),method:urls:Lower(self:Attr(attrs,"method","get")),
+        action:urls:Resolve(baseURL,action),fields:[],submitLabel:""};
+      if StrLen(currentForm.method)=0 then currentForm.method:="get";
+      AddArraySlot(doc.forms,currentForm);
+      AddArraySlot(doc.blocks,{id:currentForm.id,kind:"form",text:"",styleHints:[],linkRefs:[]}); return nil;
+    end;
+    if StrEqual(tag,"label") then begin
+      if Length(labels)>=64 then self:Fail("HTML label nesting limit");
+      AddArraySlot(labels,{id:self:Attr(attrs,"for",""),text:Clone(""),fields:[]}); return nil;
+    end;
+    if StrEqual(tag,"input") then begin self:Input(attrs); return nil; end;
+    if wire:Contains(["select","textarea","button"],tag) then self:Warn("Encountered unsupported form control <"&tag&">.");
+  end,
+  EndTag:func(tag) begin
+    if ignored<>nil then begin if StrEqual(tag,ignored) then self.ignored:=nil; return nil; end;
+    if StrEqual(tag,"title") then begin self.inTitle:=nil; return nil; end;
+    if StrEqual(tag,"a") and Length(anchors)>0 then begin
+      local anchor:=self:Top(anchors); SetLength(anchors,Length(anchors)-1);
+      self.linkCount:=linkCount+1; if linkCount>limits.links then self:Fail("HTML link limit");
+      local block:=self:Current(); local label:=self:Normalize(anchor.text,block and block.preserve); if StrLen(label)=0 then label:=anchor.href;
+      local kind:="page"; local href:=anchor.href;
+      if StrPos(href,"mailto:",0)=0 then kind:="mailto"
+      else begin
+        if StrPos(href,".",Max(0,StrLen(href)-5))<>nil then begin
+        local suffixes:=[".png",".jpg",".jpeg",".gif",".svg",".bmp",".pkg",".zip",".sit",".txt",".pdf"];
+        for i:=0 to Length(suffixes)-1 do begin
+          local suffix:=suffixes[i];
+          if StrLen(href)>=StrLen(suffix) and StrEqual(SubStr(href,StrLen(href)-StrLen(suffix),StrLen(suffix)),suffix) then
+            if i<6 then kind:="image" else kind:="download";
+        end;
+      end;
+      end;
+      local link:={id:"l"&NumberStr(linkCount),href:anchor.href,label:label,kind:kind,blockID:"",start:0,length:0};
+      AddArraySlot(doc.links,link);
+      if block and StrLen(anchor.text)>0 then begin
+        link.start:=Max(0,StrLen(block.text)-StrLen(anchor.text)); AddArraySlot(block.spans,link);
+      end;
+      return nil;
+    end;
+    if StrEqual(tag,"label") and Length(labels)>0 then begin
+      local label:=self:Top(labels); SetLength(labels,Length(labels)-1);
+      local text:=self:Normalize(label.text,nil);
+      if StrLen(text)>0 then begin
+        foreach field in label.fields do field.label:=text;
+        if StrLen(label.id)>0 then begin
+          local found:=nil;
+          foreach field in fieldsByID do if StrEqual(field.id,label.id) then begin field.label:=text; found:=true; end;
+          if not found then AddArraySlot(pendingLabels,{id:label.id,text:text});
+        end;
+      end;
+      return nil;
+    end;
+    if StrEqual(tag,"form") then begin self.currentForm:=nil; return nil; end;
+    if Length(styles)>0 then self:TrackFace(tag,nil);
+    if (StrEqual(tag,"ol") or StrEqual(tag,"ul")) and Length(lists)>0 then SetLength(lists,Length(lists)-1);
+    local block:=self:Current();
+    if block<>nil then if StrEqual(block.tag,tag) or
+      (StrEqual(block.tag,"oboeImplicit") and wire:Contains(["div","section","article","body","td","tr"],tag)) then self:FinishBlock();
+    if Length(fontStack)>0 and StrEqual(self:Top(fontStack)[0],tag) then SetLength(fontStack,Length(fontStack)-1);
+  end,
+  Token:func(value) begin
+    local i:=0; local size:=StrLen(value);
+    while i<size and self:Space(Ord(value[i])) do i:=i+1;
+    local closing:=nil;
+    if i<size and value[i]=$/ then begin closing:=true; i:=i+1; end;
+    local start:=i;
+    while i<size and not self:Space(Ord(value[i])) and value[i]<>$/ do i:=i+1;
+    local tag:=urls:Lower(SubStr(value,start,i-start));
+    if closing then begin self:EndTag(tag); return nil; end;
+    if ignored<>nil then return nil;
+    local attrs:=[];
+    while i<size do begin
+      while i<size and (self:Space(Ord(value[i])) or value[i]=$/) do i:=i+1;
+      start:=i;
+      while i<size and not self:Space(Ord(value[i])) and value[i]<>$= and value[i]<>$/ do i:=i+1;
+      if start=i then begin i:=i+1; end
+      else begin
+        local name:=urls:Lower(SubStr(value,start,i-start)); local text:=Clone("");
+        while i<size and self:Space(Ord(value[i])) do i:=i+1;
+        if i<size and value[i]=$= then begin
+          i:=i+1; while i<size and self:Space(Ord(value[i])) do i:=i+1;
+          local quote:=nil;
+          if i<size and (Ord(value[i])=34 or Ord(value[i])=39) then begin quote:=value[i]; i:=i+1; end;
+          start:=i;
+          if quote<>nil then begin while i<size and value[i]<>quote do i:=i+1; end
+          else begin while i<size and not self:Space(Ord(value[i])) do i:=i+1; end;
+          text:=SubStr(value,start,i-start); if quote<>nil and i<size then i:=i+1;
+        end;
+        AddArraySlot(attrs,{name:name,value:self:EntityText(text)});
+        if Length(attrs)>128 then self:Fail("HTML attribute limit");
+      end;
+    end;
+    self:StartTag(tag,attrs);
+  end,
+  Directory:func(text,address) begin
+    local archive:=StrPos(address,"http://www.unna.org/view.php?",0)=0;
+    local doc:=self:Decode("",address); local pos:=0; local count:=0;
+    local title:=StrPos(text,"<title>",0); local finish:=StrPos(text,"</title>",0);
+    doc.title:="UNNA";
+    if title<>nil and finish<>nil and finish>title+7 then doc.title:=SubStr(text,title+7,finish-title-7);
+    loop begin
+      local start:=StrPos(text,"<a href=\"",pos);
+      if start=nil then break;
+      start:=start+9;
+      local stop:=StrPos(text,"\"",start); if stop=nil then break;
+      local close:=StrPos(text,"</a>",stop); if close=nil then break;
+      pos:=close+4;
+      local ref:=SubStr(text,start,stop-start);
+      if StrLen(ref)>0 and not StrEqual(ref,"@eaDir/") and
+        (not archive or StrPos(ref,"view.php?",0)=0 or StrPos(ref,"/unna/",0)=0) then begin
+        local label:=SubStr(text,stop+2,Max(0,close-stop-2));
+        if StrPos(label,"<",0)<>nil then begin
+          if StrPos(label,"Parent Directory",0)<>nil then label:="Parent Directory" else label:=ref;
+        end;
+        count:=count+1; local key:=NumberStr(count);
+        local destination:=self:ResolveLink(ref);
+        local kind:="page"; if StrPos(urls:Lower(ref),".pkg",0)<>nil then kind:="download";
+        local link:={id:"l"&key,href:destination,label:label,kind:kind,blockID:"b"&key,start:0,length:StrLen(label)};
+        AddArraySlot(doc.links,link);
+        AddArraySlot(doc.blocks,{id:link.blockID,kind:"paragraph",styleHints:["body"],text:label,linkRefs:[link.id],spans:[link]});
+        if count>=limits.links or (count mod 10=0 and Stats()<limits.heap_reserve+28000) then begin
+          doc.partial:=true; AddArraySlot(doc.blocks,{id:"oboe-partial",kind:"paragraph",styleHints:["body"],text:"Partial page: open via helper for more files.",linkRefs:[]}); break;
+        end;
+      end;
+    end;
+    if count=0 then return nil;
+    doc;
+  end,
+  Decode:func(text,address) begin
+    if StrLen(text)>limits.document_bytes then self:Fail("HTML document limit");
+    self.doc:={version:2,title:"",sourceURL:address,canonicalURL:address,status:"ok",fetchMode:"direct",
+      blocks:[],links:[],forms:[],warnings:[],selectedImage:nil};
+    self.parsedBase:=nil; self.baseURL:=address; self.blocks:=[]; self.anchors:=[]; self.labels:=[];
+    self.fieldsByID:=[]; self.pendingLabels:=[]; self.titleText:=Clone(""); self.inTitle:=nil;
+    self.ignored:=nil; self.currentForm:=nil; self.blockCount:=0; self.linkCount:=0;
+    self.styles:=[]; self.faceCount:=0; self.lists:=[]; self.fontStack:=[]; self.pictures:=[];
+    self.formCount:=0; self.fieldCount:=0; self.imageScore:=-2;
+    local i:=0; local start:=0; local size:=StrLen(text);
+    while i<size do begin
+      if text[i]<>$< then begin
+        local nextTag:=StrPos(text,"<",i);
+        if nextTag=nil then i:=size else i:=nextTag;
+      end
+      else begin
+        if i>start then self:Data(SubStr(text,start,i-start));
+        if StrEqual(SubStr(text,i,4),"<!--") then begin
+          local endComment:=StrPos(text,"-->",i+4);
+          if endComment=nil then i:=size else i:=endComment+3;
+        end else if ignored<>nil and not StrEqual(SubStr(text,i,2),"</") then i:=i+1
+        else if i+1<size and (text[i+1]=$! or text[i+1]=$?) then begin
+          local stop:=StrPos(text,">",i+2); if stop=nil then i:=size else i:=stop+1;
+        end else if i+1<size and ((Ord(text[i+1])>=65 and Ord(text[i+1])<=90) or
+          (Ord(text[i+1])>=97 and Ord(text[i+1])<=122) or text[i+1]=$/) then begin
+          // Fast path for ordinary tags. A quoted > still needs the scanner.
+          local j:=StrPos(text,">",i+1); if j=nil then self:Fail("Unterminated HTML tag");
+          local tagText:=SubStr(text,i+1,j-i-1);
+          if StrPos(tagText,"\"",0)<>nil or StrPos(tagText,"'",0)<>nil then begin
+            j:=i+1; local quote:=nil;
+            while j<size and (quote<>nil or text[j]<>$>) do begin
+              if quote<>nil then begin if text[j]=quote then quote:=nil; end
+              else if Ord(text[j])=34 or Ord(text[j])=39 then quote:=text[j];
+              j:=j+1;
+            end;
+            if j=size then self:Fail("Unterminated HTML tag");
+            tagText:=SubStr(text,i+1,j-i-1);
+          end;
+          self:Token(tagText); i:=j+1;
+        end else begin self:Data("<"); i:=i+1; end;
+        start:=i;
+      end;
+      if Length(doc.blocks)>limits.blocks or Length(doc.forms)>limits.fields then self:Fail("HTML complexity limit");
+    end;
+    if i>start then self:Data(SubStr(text,start,i-start));
+    while Length(blocks)>0 do self:FinishBlock();
+    if Length(pictures)>1 then doc.figures:=pictures;
+    doc.title:=self:Normalize(titleText,nil);
+    if StrLen(doc.title)=0 then begin
+      local parts:=wire:Split(address,"/"); doc.title:=parts[Length(parts)-1];
+      if StrLen(doc.title)=0 then doc.title:="Untitled";
+    end;
+    if doc.selectedImage<>nil and (doc.selectedImage.width=0 or doc.selectedImage.height=0) then
+      self:Warn("Selected image without complete dimensions; image choice may be unstable.");
+    doc;
+  end,
+};

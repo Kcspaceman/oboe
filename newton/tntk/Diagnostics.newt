@@ -1,0 +1,63 @@
+// Logging is optional: real Newtons do not supply Einstein's global hook.
+// A delayed send to a removed package raises -48411 before its method
+// can check a serial. Queue only a ROM function and a mutable argument
+// array. Disarming releases the whole target graph and leaves a no-op.
+OboeTimers := {
+  Cancel:func(target,key) begin
+    local ticket:=GetSlot(target,key);
+    if ticket then begin
+      ticket[0]:=GetRoot(); ticket[1]:=Intern("OboeCancelledTimer"); ticket[2]:=[];
+      SetVariable(target,key,nil);
+    end;
+  end,
+  Arm:func(target,key,message,args,delay) begin
+    self:Cancel(target,key);
+    local ticket:=[target,message,args];
+    SetVariable(target,key,ticket);
+    AddDelayedCall(GetGlobalFn(Intern("PerformIfDefined")),ticket,delay);
+  end,
+};
+OboeDiagnostics := {
+  hook:"Einstein:Log",
+  IsEinstein:func() GlobalFnExists(Intern("Einstein:Log")),
+  Log:func(message) begin
+    local name:=Intern(hook);
+    if GlobalFnExists(name) then begin
+      local logger:=GetGlobalFn(name);
+      try call logger with (message) onexception |evt| do nil;
+    end;
+  end,
+};
+
+// Bounded local samples. No URLs, page text, disk writes or automatic uploads.
+OboeMetrics := {
+  enabled:nil,rows:nil,current:nil,
+  Init:func(flag) begin self.enabled:=flag; self.rows:=[]; self.current:=nil; end,
+  StartPage:func(id) begin
+    if not enabled then return nil;
+    local free:=Stats(); self.current:={id:id,start:Ticks(),before:free,minimum:free,after:free,renderTicks:0,elapsedTicks:0,characters:0,links:0,cached:nil};
+  end,
+  Sample:func() begin if enabled and current then current.minimum:=Min(current.minimum,Stats()); end,
+  Finish:func(app,renderTicks) begin
+    if not enabled or current=nil or current.finished then return nil;
+    self:Sample(); current.after:=Stats(); current.elapsedTicks:=Ticks()-current.start; current.renderTicks:=current.renderTicks+renderTicks;
+    if current.firstRender=nil then current.firstRender:=renderTicks;
+    local doc:=app.controller.document; local count:=0; foreach block in doc.blocks do count:=count+StrLen(block.text);
+    if HasSlot(doc,'imageState) and StrEqual(doc.imageState,"loading") then return nil;
+    current.finished:=true;
+    current.characters:=count; current.links:=Length(doc.links); current.cached:=HasSlot(doc,'fromCache) and doc.fromCache;
+    if Length(rows)=0 or rows[Length(rows)-1]<>current then AddArraySlot(rows,current);
+    while Length(rows)>8 do begin for i:=1 to Length(rows)-1 do rows[i-1]:=rows[i]; SetLength(rows,Length(rows)-1); end;
+    OboeDiagnostics:Log("OBOE_METRIC "&NumberStr(current.id)&" totalTicks="&NumberStr(current.elapsedTicks)&" renderTicks="&NumberStr(renderTicks)&" minHeap="&NumberStr(current.minimum));
+  end,
+  MS:func(ticks) NumberStr(ticks*1000 div 60)&" ms",
+  Summary:func(app) begin
+    local text:="PC helper\r"&app.controller.transport:HelperStatus()&"\r\rPages loaded: "&NumberStr(app.usage.pages)&
+      "\rImages loaded: "&NumberStr(app.usage.images)&"\rCache hits: "&NumberStr(app.controller.cache.hits);
+    if enabled and Length(rows)>0 then begin
+      local row:=rows[Length(rows)-1];
+      text:=text&"\r\rLast load: "&self:MS(row.elapsedTicks)&"\rLayout: "&self:MS(row.renderTicks);
+    end;
+    text;
+  end,
+};

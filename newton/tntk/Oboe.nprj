@@ -1,0 +1,11 @@
+{
+	parts: [
+	{
+		main: "generated/Main.newt",
+		files: [],
+	}
+	],
+	name: "Oboe:kcupit:Browser",
+	copyright: "kcupit; developed with ChatGPT Astra & Sol",
+	platform: "Newton 2.1"
+}

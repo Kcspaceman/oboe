@@ -1,0 +1,12 @@
+.venv*/
+__pycache__/
+*.pkg
+*.log
+tooling/vendor/
+tooling/runs/
+newton/tntk/generated/
+*.pem
+*.key
+.env
+oboe-*.txt
+oboe-publisher.json

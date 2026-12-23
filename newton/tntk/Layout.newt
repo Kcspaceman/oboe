@@ -1,0 +1,252 @@
+// Shared callbacks avoid retaining each layout invocation through a live link.
+OboeDocumentLink := {
+  _proto:protoTextButton,viewClass:clView,viewFlags:vVisible+vClickable+vClipping,browser:nil,href:nil,
+  buttonClickScript:func() browser:LinkTapped(href),
+  ViewClickScript:func(unit) browser.ink:Capture(unit),
+  ViewDrawScript:func() begin
+    local w:=viewBounds.right-viewBounds.left; local h:=viewBounds.bottom-viewBounds.top;
+    self:DrawShape(MakeText(text,0,0,w,FontHeight(viewFont)),{font:viewFont});
+    if browser.keyLink and browser.keyLink=self.linkSource then
+      self:DrawShape(MakeRect(0,0,w,h),{penSize:0,fillPattern:vfBlack,transferMode:modeXor});
+    local line:=h-2;
+    self:DrawShape(MakeLine(0,line,Max(0,w-2),line),{penSize:1});
+  end,
+};
+// Word layout shared by all document sources. Newlines are presentation events,
+// never passed as LF characters to the Newton paragraph renderer.
+OboeLayout := {
+  wire:OboeWire,
+  defaults:[0,1,1,0,0],
+  // Packed Newton font: family, point size and face bits.
+  Font:func(block,settings) begin
+    local hints:=block.styleHints; local size:=[10,12,14][settings[1]];
+    local face:=settings[3]; local family:=tsSimple;
+    if settings[0]=2 or (settings[0]=0 and wire:Contains(hints,"serif")) then family:=tsFancy;
+    if StrEqual(block.kind,"heading") then begin
+      face:=1; size:=14;
+      if wire:Contains(hints,"h1") then size:=18
+      else if not wire:Contains(hints,"h2") then size:=12;
+    end;
+    if wire:Contains(hints,"result") then begin size:=14; face:=1; end;
+    if wire:Contains(hints,"tableHead") then begin face:=1; size:=10; end;
+    if wire:Contains(hints,"tableRow") or wire:Contains(hints,"source") or wire:Contains(hints,"caption") or StrEqual(block.kind,"preformatted") then size:=10;
+    if wire:Contains(hints,"byline") then begin size:=10; face:=1; end;
+    if StrEqual(block.kind,"quote") or wire:Contains(hints,"quote") then face:=face+2;
+    family+size*1024+face*1048576;
+  end,
+  Underline:func(spec) BOr(spec,4194304),
+  Rule:func(browser,x,y,right,bottom) AddArraySlot(browser.textRuns,[nil,nil,x,y,right,bottom]),
+  // Each cell wraps independently. Narrow or wide tables fall back to a row.
+  Row:func(browser,block,links,y) begin
+    local cells:=wire:Split(block.text," | "); local n:=Length(cells);
+    if n<2 or n>4 then return nil;
+    local w:=(browser.width-30) div n; local endY:=y; local start:=0;
+    for i:=0 to n-1 do begin
+      local finish:=start+StrLen(cells[i]); local runs:=[];
+      if block.spans then foreach span in block.spans do if span.start>=start and span.start<finish then begin
+        local copy:=Clone(span); copy.start:=span.start-start; AddArraySlot(runs,copy);
+      end;
+      local cell:={kind:"cell",styleHints:block.styleHints,text:cells[i],spans:runs,cellLeft:8+i*w,cellRight:4+(i+1)*w};
+      endY:=Max(endY,self:Render(browser,cell,links,y+2)); start:=finish+3;
+    end;
+    self:Rule(browser,7,endY-2,browser.width-22,endY-2); endY+1;
+  end,
+  Render:func(browser,block,links,y) begin
+    local settings:=browser.reading; if not settings then settings:=defaults;
+    local hints:=block.styleHints;
+    if not StrEqual(block.kind,"cell") and (wire:Contains(hints,"tableHead") or wire:Contains(hints,"tableRow")) then begin
+      local rowY:=self:Row(browser,block,links,y); if rowY then return rowY;
+    end;
+    local inset:=7; local gap:=[3,6,10][settings[2]];
+    local quote:=StrEqual(block.kind,"quote") or wire:Contains(hints,"quote");
+    if quote then inset:=20;
+    if wire:Contains(hints,"summary") or wire:Contains(hints,"post") or StrEqual(block.kind,"preformatted") then inset:=13;
+    if wire:Contains(hints,"source") or wire:Contains(hints,"byline") or wire:Contains(hints,"result") or StrEqual(block.kind,"cell") then gap:=3;
+    if StrEqual(block.kind,"heading") and y>10 then y:=y+5;
+    if wire:Contains(hints,"byline") and y>12 then begin self:Rule(browser,7,y,browser.width-22,y); y:=y+5; end;
+    local stop:=self:Paragraph(browser,block,links,y,settings,inset,gap);
+    if quote then self:Rule(browser,11,y+1,11,stop-gap);
+    stop;
+  end,
+  Width:func(value,font) begin
+    local bounds:=SetBounds(0,0,0,0); TextBounds(value,font,bounds); bounds.right;
+  end,
+  Flush:func(state) begin
+    if StrLen(state.text)=0 then return nil;
+    local right:=Min(state.x+2,state.browser.width-20); local bottom:=state.y+state.lineHeight+2;
+    if state.href then begin
+      local item:={_proto:OboeDocumentLink,text:state.text,viewFont:state.font,
+        viewJustify:vjLeftH+vjTopV,viewFormat:vfNone,href:state.href,browser:state.browser,
+        viewBounds:SetBounds(state.left,state.y,right,bottom)};
+      AddArraySlot(state.browser.linkTemplates,item);
+    end
+    else if state.plainRun and state.left=state.plainRun.left then begin
+      AddArraySlot(state.plainRun.lines,state.text); AddArraySlot(state.plainRun.lines,state.y);
+    end else AddArraySlot(state.browser.textRuns,[state.text,state.font,state.left,state.y,right,bottom]);
+    state.text:=Clone(""); state.left:=state.x;
+  end,
+  NewLine:func(state) begin
+    self:Flush(state); state.y:=state.y+state.lineHeight; state.origin:=self:LineOrigin(state.browser,state.baseOrigin,state.y); state.x:=state.origin; state.left:=state.origin;
+  end,
+  LineOrigin:func(browser,baseOrigin,y) begin
+    if browser.pinnedMenuID and browser.siteMenuView and y<20 then return Max(baseOrigin,browser.siteMenuView.viewBounds.right+8);
+    baseOrigin;
+  end,
+  Paragraph:func(browser,block,links,y,settings,inset,gap) begin
+    if StrEqual(block.kind,"menu") then begin
+      local labels:=[]; local addresses:=[];
+      foreach id in block.linkRefs do begin local link:=wire:FindID(links,id); if link then begin AddArraySlot(labels,link.label); AddArraySlot(addresses,link.href); end; end;
+      browser:AddReader({_proto:protoPopupButton,text:"Site menu",browser:browser,popup:labels,addresses:addresses,
+        viewBounds:SetBounds(6,y,146,y+18),viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjCenterV,
+        PickActionScript:func(index) browser:LinkTapped(addresses[index])});
+      return y+24;
+    end;
+    if StrEqual(block.kind,"rule") then begin self:Rule(browser,7,y+2,browser.width-22,y+2); return y+9; end;
+    local font:=self:Font(block,settings); local linkFont:=self:Underline(font);
+    local text:=block.text; local i:=0; local limit:=browser.width-22;
+    local baseOrigin:=inset;
+    if StrEqual(block.kind,"cell") then begin baseOrigin:=block.cellLeft; limit:=block.cellRight; end;
+    if StrEqual(block.kind,"listItem") then begin
+      local marker:="-"; local dot:=StrPos(text,". ",0);
+      if StrPos(text,"* ",0)=0 then i:=2
+      else if dot and dot<7 and StrLen(text)>0 and Ord(text[0])>=48 and Ord(text[0])<=57 then begin marker:=SubStr(text,0,dot+1); i:=dot+2; end;
+      local left:=self:LineOrigin(browser,8,y);
+      baseOrigin:=left+Max(14,self:Width(marker,font)+5);
+      AddArraySlot(browser.textRuns,[marker,font,left,y,baseOrigin,y+FontHeight(font)+2]);
+    end;
+    local origin:=self:LineOrigin(browser,baseOrigin,y);
+    local state:={browser:browser,baseOrigin:baseOrigin,origin:origin,x:origin,left:origin,y:y,text:Clone(""),href:nil,font:font,lineHeight:Max(FontHeight(font),FontHeight(linkFont))+[0,1,3][settings[2]]};
+    local rich:=HasSlot(block,'faces) and Length(block.faces)>0;
+    local pre:=StrEqual(block.kind,"preformatted");
+    local spans:=block.spans;
+    if spans=nil then begin
+      spans:=[];
+      foreach candidate in links do begin
+        if not IsFrame(candidate) then Throw('|evt.ex.msg.layout|,"LINK ARRAY ITEM NOT FRAME");
+        if StrEqual(candidate.blockID,block.id) then AddArraySlot(spans,candidate);
+      end;
+    end;
+    state.plainRun:=nil;
+    if not rich and Length(spans)=0 then begin
+      state.plainRun:={font:font,left:baseOrigin,lines:[],right:browser.width-20,height:state.lineHeight+2};
+      AddArraySlot(browser.textRuns,state.plainRun);
+    end;
+    local lengthText:=StrLen(text); local firstSpan:=0;
+    // One ROM measurement replaces per-token work for simple short lines.
+    // Keep the normal splitter for whitespace, mixed links and long words.
+    if i=0 and not rich and lengthText>0 and lengthText<=80 and not pre and
+      (Length(spans)=0 or (Length(spans)=1 and spans[0].start=0 and spans[0].length=lengthText)) and
+      Ord(text[0])<>32 and StrPos(text,"\n",0)=nil and StrPos(text,"\r",0)=nil and StrPos(text,"\t",0)=nil then begin
+      local singleFont:=font; if Length(spans)=1 then singleFont:=linkFont;
+      local measured:=self:Width(text,singleFont);
+      if origin+measured<=limit then begin
+        state.text:=text; state.x:=origin+measured; state.font:=singleFont;
+        if Length(spans)=1 then state.href:=spans[0].href;
+        self:Flush(state); return y+state.lineHeight+gap;
+      end;
+    end;
+    // A single link plus a short prefix or suffix often fits in one row.
+    // Measure each run once. Do not emit anything until all runs fit.
+    if i=0 and not rich and not pre and Length(spans)=1 and lengthText>0 and lengthText<=48 and
+       Ord(text[0])<>32 and StrPos(text,"\n",0)=nil and StrPos(text,"\r",0)=nil and StrPos(text,"\t",0)=nil then begin
+      local only:=spans[0]; local after:=only.start+only.length;
+      if only.length>0 and only.length<lengthText and only.start>=0 and after<=lengthText then begin
+        local prefix:=SubStr(text,0,only.start); local label:=SubStr(text,only.start,only.length);
+        local suffix:=SubStr(text,after,lengthText-after);
+        local left:=origin; if only.start>0 then left:=left+self:Width(prefix,font);
+        local right:=left+self:Width(label,linkFont); local finish:=right;
+        if after<lengthText then finish:=finish+self:Width(suffix,font);
+        if finish<=limit then begin
+          if only.start>0 then begin state.text:=prefix; state.x:=left; self:Flush(state); end;
+          state.href:=only.href; state.font:=linkFont; state.text:=label; state.x:=right; self:Flush(state);
+          if after<lengthText then begin
+            state.href:=nil; state.font:=font; state.text:=suffix; state.x:=finish; self:Flush(state);
+          end;
+          return y+state.lineHeight+gap;
+        end;
+      end;
+    end;
+    local faceIndex:=0;
+    local spaceWidth:=nil; local linkSpace:=nil; local prior:=nil; local priorFont:=nil; local priorWidth:=0;
+    while i<lengthText do begin
+      local code:=Ord(text[i]);
+      if code=10 or code=13 then begin
+        self:NewLine(state); i:=i+1;
+        if code=13 and i<StrLen(text) and Ord(text[i])=10 then i:=i+1;
+      end else begin
+
+        local href:=nil; local boundary:=StrLen(text); local runFont:=font;
+        // Drop only spans that cannot overlap any subsequent word. Wire
+        // records can arrive out of order, so still scan the remaining tail.
+        while firstSpan<Length(spans) and spans[firstSpan].start+spans[firstSpan].length<=i do firstSpan:=firstSpan+1;
+        for s:=firstSpan to Length(spans)-1 do begin
+          local link:=spans[s];
+          if not IsFrame(link) then Throw('|evt.ex.msg.layout|,"SPAN NOT FRAME");
+          if i>=link.start and i<link.start+link.length then begin
+            href:=link.href; boundary:=Min(boundary,link.start+link.length);
+          end else if link.start>i then boundary:=Min(boundary,link.start);
+        end;
+
+        if href then runFont:=linkFont;
+        if rich then begin
+          while faceIndex<Length(block.faces) and block.faces[faceIndex][1]<=i do faceIndex:=faceIndex+1;
+          if faceIndex<Length(block.faces) then begin
+            local face:=block.faces[faceIndex];
+            if face[0]>i then boundary:=Min(boundary,face[0])
+            else begin
+              boundary:=Min(boundary,face[1]);
+              if face[2]>=8 then runFont:=tsSimple+12*1024+1048576;
+              runFont:=BOr(runFont,(face[2] mod 8)*1048576);
+            end;
+          end;
+        end;
+
+        local space:=code=32 or code=9; local j:=i+1;
+        while j<boundary do begin
+          local nextCode:=Ord(text[j]);
+          if nextCode=10 or nextCode=13 or ((nextCode=32 or nextCode=9)<>space) then break;
+          j:=j+1;
+        end;
+        local token:=SubStr(text,i,j-i);
+        if code=9 then token:="    ";
+
+        local size:=nil;
+        if not rich and code=32 and j=i+1 then begin
+          if href then begin
+            if linkSpace=nil then linkSpace:=self:Width(token,runFont);
+            size:=linkSpace;
+          end else begin
+            if spaceWidth=nil then spaceWidth:=self:Width(token,runFont);
+            size:=spaceWidth;
+          end;
+        end else if not space and priorFont=runFont and prior and StrEqual(prior,token) and OboeURL:Exact(prior,token) then size:=priorWidth
+        else begin
+          size:=self:Width(token,runFont);
+          if not space then begin prior:=token; priorFont:=runFont; priorWidth:=size; end;
+        end;
+
+        if not space and state.x+size>limit and state.x>state.origin then self:NewLine(state);
+        if not (space and state.x=state.origin and not pre) then begin
+          // Split long unbroken words/URLs; normal words are measured once.
+          if size>limit-state.origin then begin
+            for k:=0 to StrLen(token)-1 do begin
+              local ch:=SubStr(token,k,1); local cw:=self:Width(ch,runFont);
+              if state.x+cw>limit and state.x>state.origin then self:NewLine(state);
+              if state.href<>href or state.font<>runFont then begin
+                self:Flush(state); state.href:=href; state.font:=runFont;
+              end;
+              state.text:=state.text&ch; state.x:=state.x+cw;
+            end;
+          end else begin
+            if state.href<>href or state.font<>runFont then begin
+              self:Flush(state); state.href:=href; state.font:=runFont;
+            end;
+            state.text:=state.text&token; state.x:=state.x+size;
+          end;
+        end;
+        i:=j;
+      end;
+    end;
+    self:Flush(state); state.y+state.lineHeight+gap;
+  end,
+};

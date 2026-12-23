@@ -1,0 +1,75 @@
+// Shared 16-grey raster boundary. Only this module knows Newton PixelMap layout.
+OboeRaster := {
+  limits:kOboeLimits,
+  Fail:func(message) Throw('|evt.ex.msg.oboeImage|,message),
+  Word:func(data,at) ExtractByte(data,at)*256+ExtractByte(data,at+1),
+  // Portrait documents reuse the 38,400 byte raster budget. Preview has its own limits.
+  Fits:func(w,h) begin
+    if w<1 or h<1 or w>limits.image_width then return nil;
+    if limits.image_height<>240 then return h<=limits.image_height;
+    h<=365 and ((w+7) div 8)*4*h<=limits.helper_page_raster_bytes-10;
+  end,
+  Size:func(w,h,mw,mh) begin
+    // Divide before multiplying: GIF dimensions can overflow Newton's 30-bit integer.
+    if w<1 or h<1 or w>limits.image_source_pixels div h then self:Fail("Image dimensions exceed limit");
+    mw:=Max(1,Min(mw,limits.image_width)); if limits.image_height=240 then mh:=Max(1,Min(mh,365)) else mh:=Max(1,Min(mh,limits.image_height));
+    local dw:=w; local dh:=h;
+    if dw>mw then begin dh:=Max(1,dh*mw div dw); dw:=mw; end;
+    if dh>mh then begin dw:=Max(1,dw*mh div dh); dh:=mh; end;
+    while not self:Fits(dw,dh) do begin dh:=dh-1; dw:=Max(1,w*dh div h); end;
+    [dw,dh];
+  end,
+  New:func(w,h) self:Allocate(w,h,true),
+  Allocate:func(w,h,clear) begin
+    if not self:Fits(w,h) then self:Fail("Invalid raster dimensions");
+    local bitmap:=MakeBitmap(w,h,{depth:4}); local data:=bitmap.data;
+    local offset:=ExtractLong(data,0); local stride:=self:Word(data,4);
+    if offset<28 or stride<(w+1) div 2 or Length(data)<offset+stride*h then self:Fail("Unsupported Newton bitmap layout");
+    if clear then for at:=offset to Length(data)-1 do StuffByte(data,at,0);
+    {width:w,height:h,stride:stride,offset:offset,bitmap:bitmap};
+  end,
+  Put:func(raster,x,y,grey) begin
+    local at:=raster.offset+y*raster.stride+x div 2; local data:=raster.bitmap.data;
+    local value:=ExtractByte(data,at);
+    if x mod 2=0 then value:=BAnd(value,15)+grey*16 else value:=BAnd(value,240)+grey;
+    StuffByte(data,at,value);
+  end,
+  Pixel:func(raster,x,y) begin
+    local value:=ExtractByte(raster.bitmap.data,raster.offset+y*raster.stride+x div 2);
+    if x mod 2=0 then value div 16 else value mod 16;
+  end,
+  Decode:func(bytes,mw,mh) self:DecodeRange(bytes,0,Length(bytes),mw,mh),
+  DecodeRange:func(bytes,start,count,mw,mh) begin
+    if start<0 or count<10 or count>limits.image_bytes or start+count>Length(bytes) then self:Fail("Invalid image response size");
+    if ExtractByte(bytes,start)<>79 or ExtractByte(bytes,start+1)<>66 or ExtractByte(bytes,start+2)<>73 or ExtractByte(bytes,start+3)<>50 then self:Fail("Unsupported image response version");
+    local w:=self:Word(bytes,start+4); local h:=self:Word(bytes,start+6); local stride:=self:Word(bytes,start+8);
+    if not self:Fits(w,h) or stride<>((w+7) div 8)*4 or count<>10+stride*h then self:Fail("Malformed image response");
+    local size:=self:Size(w,h,mw,mh); local result:=self:Allocate(size[0],size[1],size[0]<>w or size[1]<>h);
+    // Helper output already uses Newton-compatible packed rows at the requested size.
+    if result.width=w and result.height=h then begin
+      local target:=result.bitmap.data;
+      if result.stride=stride then BinaryMunger(target,result.offset,stride*h,bytes,start+10,stride*h)
+      else begin
+        // The ROM may give a 262-pixel image 144 bytes per row, while
+        // OBI2 uses 132. Copy pixels without scaling or crossing rows.
+        local used:=(w+1) div 2; local pad:=result.stride-used;
+        local zeros:=MakeBinary(pad,'binary);
+        for i:=0 to pad-1 do StuffByte(zeros,i,0);
+        local dest:=result.offset; local src:=start+10;
+        for row:=0 to h-1 do begin
+          BinaryMunger(target,dest,used,bytes,src,used);
+          if pad>0 then BinaryMunger(target,dest+used,pad,zeros,0,pad);
+          dest:=dest+result.stride; src:=src+stride;
+        end;
+      end;
+      return result;
+    end;
+    for y:=0 to result.height-1 do for x:=0 to result.width-1 do begin
+      local sx:=(2*x+1)*w div (2*result.width); local sy:=(2*y+1)*h div (2*result.height);
+      local value:=ExtractByte(bytes,start+10+sy*stride+sx div 2);
+      if sx mod 2=0 then value:=value div 16 else value:=value mod 16;
+      self:Put(result,x,y,value);
+    end;
+    result;
+  end,
+};

@@ -1,0 +1,176 @@
+// Manual private update check. It owns one request and never changes page history.
+OboeUpdateSlip := {
+  _proto:protoFloatNGo,title:"Oboe updates",owner:nil,
+  viewBounds:{left:3,top:60,right:291,bottom:288},
+  ViewSetupFormScript:func() begin
+    local p:=GetAppParams(); local top:=Max(0,Min(60,p.appAreaHeight-240));
+    self.viewBounds:=SetBounds(3,top,291,top+228);
+  end,
+  ViewQuitScript:func() owner:ClosedSlip(self),
+  stepChildren:[
+    {_proto:protoStaticText,text:"Oboe updates",viewFont:ROM_fontSystem12Bold,viewBounds:{left:12,top:10,right:271,bottom:31}},
+    {_proto:protoStaticText,text:"",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,
+      viewBounds:{left:12,top:33,right:276,bottom:180},ViewSetupFormScript:func() self:Parent().message:=self},
+    {_proto:protoTextButton,text:"Check again",viewFont:ROM_fontSystem10,viewBounds:{left:12,top:185,right:102,bottom:208},
+      ViewSetupFormScript:func() self:Parent().checkButton:=self,
+      ButtonClickScript:func() begin local u:=self:Parent().owner; if u.busy then u:Stop() else u:Check(); end},
+    {_proto:protoTextButton,text:"Download to In Box",viewFont:ROM_fontSystem10,viewBounds:{left:112,top:185,right:254,bottom:208},
+      ViewSetupFormScript:func() self:Parent().downloadButton:=self,
+      ButtonClickScript:func() self:Parent().owner:Download()},
+  ],
+};
+
+OboeUpdates := {
+  browser:nil,slip:nil,driver:nil,serial:0,busy:nil,phase:nil,offer:nil,origin:nil,savedItem:nil,
+  Open:func() begin
+    if slip then return nil;
+    self.slip:=BuildContext(OboeUpdateSlip); slip.owner:=self; slip:Open();
+    self:Check();
+  end,
+  Message:func(state,text) begin
+    if slip then begin
+      SetValue(slip.message,'text,"Installed: "&kOboeRelease.version&"\r"&text);
+      if busy then SetValue(slip.checkButton,'text,"Stop") else SetValue(slip.checkButton,'text,"Check again");
+      if offer and not busy then slip.downloadButton:Show() else slip.downloadButton:Hide();
+    end;
+    OboeDiagnostics:Log("OBOE_UPDATE_STATUS "&state);
+  end,
+  ReleaseDownload:func() begin
+    // ItemCompleted has already committed this entry to In Box. Never remove it.
+    local item:=savedItem; self.savedItem:=nil;
+    if item then try ClearVBOCache(item.body.data) onexception |evt| do nil;
+  end,
+  ClosedSlip:func(view) begin
+    if slip=view then begin self:ReleaseDownload(); self.slip:=nil; self:Cancel(); end;
+  end,
+  Close:func() begin
+    if slip then slip:Close() else if driver then self:Cancel();
+  end,
+  Shutdown:func() begin
+    self:ReleaseDownload();
+    self:Close();
+    self.origin:=nil; self.phase:=nil; self.offer:=nil;
+    if driver then begin
+      // The slip is going away. No progress or completion may call it again.
+      driver.sink:=nil; driver:Cancel(); self.driver:=nil;
+    end;
+    self.busy:=nil;
+  end,
+  Cancel:func() begin
+    self.serial:=serial+1; self.offer:=nil; self.busy:=nil;
+    if driver then driver:Cancel();
+    if not browser.appClosed and browser.operation and StrEqual(browser.operation,"update") then begin
+      browser:CloseProgress(); if browser.controller.document then browser:SetIdleStatus();
+    end;
+  end,
+  Stop:func() begin self:Cancel(); self:Message("stopped","Stopped. You can check again."); end,
+  Check:func() begin
+    if busy then return nil;
+    self.offer:=nil; self:ReleaseDownload();
+    local t:=browser.controller.transport;
+    if StrLen(t.helperURL)=0 then return self:Message("no-helper","Set a PC helper address in Preferences first.");
+    self.origin:=Clone(t.helperURL);
+    self:Start("check","/updates/check?installed="&NumberStr(kOboeRelease.number),kOboeLimits.update_check_bytes);
+  end,
+  PackageSpace:func(bytes) OboePackages:Prepare(bytes,browser),
+  Download:func() begin
+    if offer=nil or busy then return nil;
+    if not OboeURL:Exact(origin,browser.controller.transport.helperURL) then begin
+      self.offer:=nil; return self:Message("changed","The helper address changed. Check again.");
+    end;
+    local space:=self:PackageSpace(offer.bytes);
+    if space then return self:Message("storage",space);
+    self:Start("download","/updates/download?release="&NumberStr(offer.number)&"&sha256="&offer.sha,offer.bytes);
+  end,
+  Start:func(kind,path,maximum) begin
+    local t:=browser.controller.transport;
+    if t.active and not t.active.done then return self:Message("busy","Wait for the current request to finish, then try again.");
+    self.serial:=serial+1; self.phase:=kind; self.busy:=true;
+    self.driver:={_proto:t.driverPrototype,fixedTarget:true,limits:Clone(t.driverPrototype.limits)};
+    if StrEqual(kind,"check") then driver.limits.request_seconds:=kOboeLimits.update_check_seconds
+    else begin driver.storeBody:=true; driver.requiredLength:=offer.bytes; end;
+    driver.connectSeconds:=kOboeLimits.connect_seconds;
+    t.active:=driver;
+    if StrEqual(kind,"check") then self:Message("checking","Asking the helper about updates...")
+    else self:Message("downloading","Downloading the verified release...");
+    self:HTTPProgress("",0,nil,serial);
+    local address:=origin;
+    while StrLen(address)>0 and address[StrLen(address)-1]=$/ do address:=SubStr(address,0,StrLen(address)-1);
+    driver:Get(address&path,serial,self,maximum);
+  end,
+  HTTPProgress:func(message,received,expected,id) begin
+    if id<>serial or not busy then return nil;
+    local text:="Checking for updates...";
+    if StrEqual(phase,"download") then begin
+      text:="Downloading Oboe...";
+      if received>0 then text:="Update: "&NumberStr(received div 1024)&" / "&NumberStr((offer.bytes+1023) div 1024)&" KiB";
+    end;
+    browser:TransferProgress("update",message,received,expected);
+    browser:ShowProgress(text); browser.operation:="update";
+  end,
+  HTTPComplete:func(response,id) begin
+    local t:=browser.controller.transport; local completed:=driver;
+    if t.active=completed then t.active:=nil;
+    self.driver:=nil;
+    t:SchedulePending();
+    if id<>serial or not busy or browser.appClosed then return nil;
+    t:NoteHelperResponse(response);
+    self.busy:=nil; browser:CloseProgress();
+    if browser.controller.document then browser:SetIdleStatus();
+    if StrEqual(phase,"check") then begin
+      if response.status=404 then return self:Message("old-helper","This helper does not support updates. Update the helper first.");
+      if response.error or response.status<>200 then begin
+        if response.status=0 then return self:Message("unreachable","Cannot reach the helper. Check its address and connection.");
+        return self:Message("unavailable","The helper could not check for updates. Try again.");
+      end;
+      try self:ReadOffer(completed:UTF8(response.body))
+      onexception |evt| do begin self.offer:=nil; self:Message("invalid","The helper sent an invalid update reply."); end;
+    end else begin
+      local chosen:=offer; self.offer:=nil;
+      if response.status=410 then return self:Message("withdrawn","This release changed or was withdrawn. Check again.");
+      if response.error or response.status<>200 then begin
+        local reason:="HTTP "&NumberStr(response.status);
+        if IsString(response.error) then reason:=response.error;
+        return self:Message("download-failed","Download stopped.\r"&reason);
+      end;
+      try begin
+        OboePackages:ValidateUpdate(response.body,chosen.bytes);
+        self.savedItem:=OboePackages:Save(response.body,"Oboe-"&chosen.version&".pkg");
+        if not savedItem then OboeWire:Fail("In Box did not accept the update");
+        response.body:=nil; completed.body:=nil;
+        self:Message("saved","Saved to In Box. Close Oboe and install from In Box. No need to delete Oboe first.");
+      end onexception |evt| do begin
+        local detail:="Check free space and old packages in In Box.";
+        if IsString(CurrentException().message) then detail:=CurrentException().message;
+        self:Message("download-failed","Cannot save to In Box.\r"&detail);
+      end;
+    end;
+  end,
+  ReadOffer:func(text) begin
+    local f:=OboeWire:Split(text,"\t");
+    if Length(f)<2 or not StrEqual(f[0],"OBUPDATE1") then OboeWire:Fail("Invalid update protocol");
+    if StrEqual(f[1],"available") then begin
+      if Length(f)<>7 then OboeWire:Fail("Invalid update offer");
+      local n:=OboeWire:Integer(f[2]); local bytes:=OboeWire:Integer(f[4]);
+      if n<=kOboeRelease.number or n>9999999 or bytes<52 or bytes>kOboeLimits.package_download_bytes or
+         StrLen(f[3])<1 or StrLen(f[3])>32 or StrLen(f[5])<>64 or StrLen(f[6])>140 then OboeWire:Fail("Invalid update offer");
+      for i:=0 to StrLen(f[3])-1 do begin
+        local c:=Ord(f[3][i]); if not ((c>=48 and c<=57) or (c>=65 and c<=90) or (c>=97 and c<=122) or c=45 or c=46)
+          then OboeWire:Fail("Invalid version");
+      end;
+      for i:=0 to 63 do begin
+        local c:=Ord(f[5][i]); if not ((c>=48 and c<=57) or (c>=97 and c<=102)) then OboeWire:Fail("Invalid checksum");
+      end;
+      self.offer:={number:n,version:f[3],bytes:bytes,sha:f[5]};
+      return self:Message("available","Available: "&f[3]&"  ("&NumberStr((bytes+1023) div 1024)&" KiB)\r\rWhat's new\r"&f[6]);
+    end;
+    if Length(f)<>2 then OboeWire:Fail("Invalid update reply");
+    if StrEqual(f[1],"current") then return self:Message("current","Oboe is up to date.");
+    if StrEqual(f[1],"older") then return self:Message("older","The helper only has an older release.");
+    if StrEqual(f[1],"unconfigured") then return self:Message("unconfigured","The helper has no update folder configured.");
+    if StrEqual(f[1],"helper") then return self:Message("helper","Update Oboe Helper on your computer, then check again.");
+    if StrEqual(f[1],"incompatible") then return self:Message("incompatible","The offered release is not compatible.");
+    if StrEqual(f[1],"unavailable") then return self:Message("unavailable","The update files are unavailable on the helper.");
+    OboeWire:Fail("Unknown update reply");
+  end,
+};

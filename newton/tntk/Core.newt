@@ -1,0 +1,264 @@
+// Browser state has no view dependencies except the presentation callback.
+OboeBrowser := {
+  wire:OboeWire, transport:nil, limits:kOboeLimits,
+  nextMode:nil,nextModeForced:nil,updatingImage:nil,
+  homeURL:"http://fixtures.local/basic-html/index.html",
+  cache:nil,autoImages:true,document:nil,reusedDocument:nil,snapshotDirty:nil, entries:nil, position:-1, scroll:0, generation:0, presenter:nil, startedSeconds:0,
+  imageWidth:320, imageHeight:240,
+  Init:func() begin self.entries:=[]; self.position:=-1; self.generation:=0; self.cache:={_proto:OboePageCache,browser:self}; cache:Init(); end,
+  BaseURL:func(url) begin
+    local cut:=StrLen(url); local at:=StrPos(url,"?",0);
+    if at<>nil then cut:=at;
+    at:=StrPos(url,"#",0); if at<>nil and at<cut then cut:=at;
+    SubStr(url,0,cut);
+  end,
+  SaveScroll:func() begin
+    if document=nil then return nil;
+    if presenter then presenter:CommitInputs();
+    if position>=0 then begin
+      entries[position].scroll:=scroll;
+      if snapshotDirty and cache:Save(entries[position],document) then self.snapshotDirty:=nil;
+    end;
+  end,
+  Navigate:func(url) begin
+    if not IsString(url) or StrLen(url)=0 then return nil;
+
+    url:=transport.urls:CleanInput(url);
+    if StrPos(url,"://",0)=nil then url:="http://"&url;
+    local next:=nil;
+    if StrPos(url,"#oboe-section=",0)<>nil then next:=self:NextSection();
+    local replacePending:=position>=0 and document=nil and not HasSlot(entries[position],'received);
+    self:InterruptNavigation();
+    self:SaveScroll(); self.document:=nil;
+    if replacePending then self.position:=position-1;
+    local previousDoc:=nil;
+    if not nextModeForced then begin
+      if Stats()<limits.heap_reserve then GC();
+      previousDoc:=cache:FindURL(url);
+    end;
+    SetLength(entries,position+1);
+    AddArraySlot(entries,{url:url,scroll:0,nextSection:next<>nil and OboeURL:Exact(next.href,url),browsingMode:nextMode,browsingForced:nextModeForced}); self.nextMode:=nil; self.nextModeForced:=nil;
+    if Length(entries)>limits.history_entries then begin
+      for i:=1 to Length(entries)-1 do entries[i-1]:=entries[i];
+      SetLength(entries,Length(entries)-1);
+    end;
+    self.position:=Length(entries)-1;
+    if previousDoc then begin
+      if not OboeURL:Exact(url,homeURL) and IsInteger(cache.reuseScroll) then entries[position].scroll:=cache.reuseScroll;
+      entries[position].received:=true;
+      if cache:Save(entries[position],previousDoc) and cache.reusePlan then begin
+        // Reuse the detached plan only for the exact snapshot just read.
+        local saved:=cache:FindItem(entries[position]);
+        if saved and cache:LayoutCost()+cache.reusePlan.cost<=limits.layout_cache_bytes then saved.plan:=cache.reusePlan;
+      end;
+      cache.reusePlan:=nil;
+      self.reusedDocument:=previousDoc;
+    end;
+    cache:Prune(); if presenter and presenter.ink then presenter.ink:Prune(); self:LoadCurrent();
+  end,
+  LoadCurrent:func() begin
+    self.updatingImage:=nil;
+    self.snapshotDirty:=nil; self.document:=nil;
+    if Stats()<limits.layout_cache_headroom then begin
+      // Keep a little hysteresis below the admission threshold so a short
+      // visit to another page does not repeatedly discard and rebuild a plan.
+      GC(); if Stats()<limits.layout_cache_headroom-16384 then begin cache:TrimPlans(0); GC(); end;
+    end;
+    local reused:=reusedDocument; self.reusedDocument:=nil;
+    self.startedSeconds:=TimeInSeconds();
+    if presenter and presenter.metrics then presenter.metrics:StartPage(generation);
+transport.requestMode:=entries[position].browsingMode; transport.forceMode:=entries[position].browsingForced;
+    self.scroll:=entries[position].scroll;
+    if presenter and presenter.ink then presenter.ink:Prune();
+    if HasSlot(entries[position],'inkDocument) then begin
+      self.document:=entries[position].inkDocument; entries[position].title:=document.title;
+      if HasSlot(document,'imageState) and StrEqual(document.imageState,"loading") then begin document.imageState:="error"; document.imageMessage:="Image loading was interrupted. Tap Retry image."; end;
+      if presenter then begin presenter:Rendering("page"); presenter:Render(); end;
+      return true;
+    end;
+    if HasSlot(entries[position],'received) and entries[position].received then begin
+      local cached:=reused;
+      if cached=nil then begin
+        if Stats()<limits.heap_reserve then GC();
+        cached:=cache:Load(entries[position]);
+      end;
+      if cached=nil then begin
+        cached:=transport:ErrorDocument(entries[position].url,"networkError","This cached page is no longer available. Tap Reload to request it again.");
+        cached.cacheMiss:=true;
+        OboeDiagnostics:Log("OBOE_HISTORY_MISS "&NumberStr(position));
+      end else begin
+        entries[position].title:=cached.title;
+        cached.fromCache:=true; cached.cacheTicks:=cache.lastReadTicks;
+        OboeDiagnostics:Log("OBOE_HISTORY_HIT "&NumberStr(position));
+      end;
+      self.document:=cached;
+      local refresh:=cached.restorePicture and autoImages and presenter and presenter.reading[4]=0;
+      if refresh then begin cached.restorePicture:=nil; cached.imageState:="loading"; cached.raster:=nil; end;
+      if presenter then begin
+        if cached.cacheMiss then presenter:Rendering("page") else presenter:Rendering("cached page");
+        presenter:Render();
+      end;
+      if refresh then transport:ResumeImage(cached,generation,self,nil);
+      return true;
+    end;
+    if presenter then begin presenter:?BeginPageLoad(); presenter:ShowProgress("Opening page..."); end;
+    transport:Request(entries[position].url,generation,self);
+  end,
+  InterruptNavigation:func() begin
+    local previous:=generation; self.generation:=previous+1;
+    // Invalidate delivery before aborting. NIE releases the endpoint asynchronously.
+    transport:Cancel(previous);
+    if presenter then presenter:?WillNavigate();
+  end,
+  AcceptDocument:func(doc,requestID) begin
+    if requestID<>generation then return nil;
+    doc.loadSeconds:=TimeInSeconds()-startedSeconds;
+    local focused:=nil;
+    if presenter then presenter:?CountDocument(doc,requestID,updatingImage);
+    if doc=document and (HasSlot(doc,'helperImagePending) or (presenter and presenter.imagePending)) then begin
+      if presenter then begin
+        presenter:CommitInputs();
+        local key:=GetKeyView();
+        foreach item in presenter.fieldViews do if item.view=key then focused:=item.field;
+      end;
+      // Keep the same text under the pen if the reader has already scrolled.
+      if scroll>0 and HasSlot(doc,'raster) and doc.raster then self.scroll:=scroll+doc.raster.height+6;
+      if HasSlot(doc,'helperImagePending) then wire:DropSlot(doc,'helperImagePending);
+      if presenter and doc.raster then begin
+        local inserted:=nil;
+        try inserted:=presenter:InsertImage() onexception |evt| do OboeDiagnostics:Log("OBOE_INSERT_FALLBACK "&SymbolName(CurrentException().name));
+        if inserted then begin
+          self.updatingImage:=nil;
+          self.snapshotDirty:=not cache:Save(entries[position],doc);
+          return true;
+        end;
+      end;
+    end;
+    if updatingImage and doc=document then begin
+      self.updatingImage:=nil;
+      if presenter then begin
+        presenter:CommitInputs();
+        if presenter:RenderImage() then begin self.snapshotDirty:=not cache:Save(entries[position],doc); return true; end;
+      end;
+    end;
+    local blocks:=[];
+    foreach block in doc.blocks do begin
+      if StrEqual(block.id,"oboe-partial") or StrEqual(block.id,"oboe-source-partial") or StrPos(block.text,"Partial page:",0)=0 then doc.partial:=true
+      else AddArraySlot(blocks,block);
+    end;
+    doc.blocks:=blocks;
+    self.document:=doc; entries[position].url:=doc.canonicalURL;
+    if wire:Contains(["ok","redirected"],doc.status) then entries[position].title:=doc.title;
+    if StrPos(doc.sourceURL,"#oboe-section=",0)<>nil then entries[position].url:=doc.sourceURL;
+    entries[position].received:=true;
+    // The reader flushes visible content before serializing its snapshot.
+    self.snapshotDirty:=true;
+    if not presenter then self.snapshotDirty:=not cache:Save(entries[position],doc);
+    if presenter then begin
+      presenter:Rendering("page"); presenter:Render();
+      if focused then foreach item in presenter.fieldViews do
+        if item.field=focused then SetKeyView(item.view,StrLen(item.view.text));
+    end;
+    true;
+  end,
+  GoHistory:func(index) begin
+    if index>=0 and index<Length(entries) and index<>position then begin
+      self:InterruptNavigation(); self:SaveScroll(); self.position:=index; self:LoadCurrent();
+    end;
+  end,
+  Back:func() self:GoHistory(position-1),
+  Forward:func() self:GoHistory(position+1),
+  Reload:func() self:ReloadWith(nil),
+  ReloadWith:func(method) begin
+    if position<0 then return nil;
+    self:InterruptNavigation();
+    if presenter and presenter.ink then presenter.ink:Reset(entries[position]);
+    if document then entries[position].scroll:=scroll;
+    if document and StrPos(entries[position].url,"#oboe-section=",0)<>nil then entries[position].url:=document.canonicalURL;
+    entries[position].browsingMode:=method; entries[position].browsingForced:=method<>nil;
+    entries[position].received:=nil; entries[position].countedPage:=nil; self:LoadCurrent();
+  end,
+  LoadImage:func() begin
+    if document=nil or not HasSlot(document,'imageState) or not wire:Contains(["deferred","error"],document.imageState) then return nil;
+    if presenter and HasSlot(presenter,'preview) and presenter.preview then presenter.preview:Cancel();
+    self.updatingImage:=true;
+    local previous:=generation; self.generation:=generation+1; self.startedSeconds:=TimeInSeconds();
+    if presenter and presenter.metrics then presenter.metrics:StartPage(generation);
+    transport:Cancel(previous); if presenter then presenter:?BeginPageLoad(); transport:RequestImage(document,generation,self);
+  end,
+  ChooseImage:func(image) begin
+    if presenter then begin presenter:CommitInputs(); presenter:PreparingImage(); end;
+    document.selectedImage:=image; document.raster:=nil; document.imageState:="deferred";
+    self:LoadImage();
+  end,
+  NextSection:func() begin
+    if not document or not wire:Contains(["ok","redirected"],document.status) then return nil;
+    foreach link in document.links do
+      if StrPos(link.id,"oboe-section-",0)=0 and StrEqual(link.label,"Next reading section") and
+          StrPos(link.href,"#oboe-section=",0)<>nil then return link;
+    nil;
+  end,
+  ContinueReading:func() begin
+    local link:=self:NextSection();
+    if not link then return nil;
+    if position+1<Length(entries) and OboeURL:Exact(entries[position+1].url,link.href) and
+        cache:FindItem(entries[position+1]) then self:Forward()
+    else self:Navigate(link.href);
+    true;
+  end,
+  RetryPage:func() begin
+    // Reload starts a fresh article. Retry keeps a failed section's exact token.
+    if position>=0 and document and StrPos(entries[position].url,"#oboe-section=",0)<>nil then begin
+      self:InterruptNavigation(); entries[position].received:=nil; self:LoadCurrent();
+    end else self:Reload();
+  end,
+  Follow:func(id) begin
+    local link:=wire:FindID(document.links,id);
+    if link then self:Navigate(link.href);
+  end,
+  Escape:func(value) begin
+    // application/x-www-form-urlencoded, with UTF-8 bytes for Unicode text.
+    local result:=Clone(""); local hex:="0123456789ABCDEF";
+    for i:=0 to StrLen(value)-1 do begin
+      local ch:=Ord(value[i]); local bytes:=[];
+      if ch<128 then bytes:=[ch]
+      else if ch<2048 then bytes:=[192+ch div 64,128+ch mod 64]
+      else if ch>=55296 and ch<=57343 then wire:Fail("Unsupported surrogate in form value")
+      else bytes:=[224+ch div 4096,128+(ch div 64) mod 64,128+ch mod 64];
+      foreach b in bytes do begin
+        if (b>=48 and b<=57) or (b>=65 and b<=90) or (b>=97 and b<=122) or b=45 or b=46 or b=95 or b=42 then
+          result:=result&SubStr(value,i,1)
+        else if b=32 then result:=result&"+"
+        else result:=result&"%"&SubStr(hex,b div 16,1)&SubStr(hex,b mod 16,1);
+      end;
+    end;
+    result;
+  end,
+  FormURL:func(formID) begin
+    local form:=wire:FindID(document.forms,formID);
+    if form=nil then wire:Fail("Unknown form");
+    if not StrEqual(form.method,"GET") then wire:Fail("Only GET forms are supported");
+    local query:=Clone("");
+    local submitField:=nil;
+    foreach field in form.fields do if StrEqual(field.type,"submit") and submitField=nil then submitField:=field;
+    foreach field in form.fields do begin
+      local include:=StrLen(field.name)>0;
+      if StrEqual(field.type,"checkbox") or StrEqual(field.type,"radio") then include:=include and field.checked;
+      if StrEqual(field.type,"submit") and field<>submitField then include:=nil;
+      if StrEqual(field.type,"button") or StrEqual(field.type,"reset") then include:=nil;
+      if include then begin
+        if StrLen(query)>0 then query:=query&"&";
+        query:=query&self:Escape(field.name)&"="&self:Escape(field.value);
+      end;
+    end;
+    self:BaseURL(form.action)&"?"&query;
+  end,
+  Toggle:func(formID,fieldID) begin
+    local form:=wire:FindID(document.forms,formID); local field:=wire:FindID(form.fields,fieldID);
+    if StrEqual(field.type,"radio") then begin
+      foreach other in form.fields do if StrEqual(other.type,"radio") and StrEqual(other.name,field.name) then other.checked:=nil;
+      field.checked:=true;
+    end else field.checked:=not field.checked;
+    self.snapshotDirty:=true;
+  end,
+};
