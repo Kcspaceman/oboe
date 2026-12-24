@@ -1,5 +1,9 @@
 # Changes
 
+## Oboe Helper 1.0.0
+
+The dashboard and both Windows executables now report the helper version. The bundled Newton package remains Oboe 1.0.0-rc.1.
+
 ## 1.0.0-rc.1
 
 Open address, Bookmarks and Preferences on the welcome screen now use Newton button tracking. Oboe Helper 0.10.6 opens the matching product roundup from the MacRumors Buyer's Guide chooser. Newton packages now carry the release number. Read [known issues](SUPPORT.md) before updating an existing installation.

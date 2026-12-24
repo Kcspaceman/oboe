@@ -6,7 +6,7 @@ Open the morning news, follow a link or look something up on Wikipedia. Oboe fit
 
 [Get Oboe](https://github.com/Kcspaceman/oboe/releases) · [Set up your Newton](https://kcspaceman.github.io/oboe/setup.html)
 
-![Oboe Home](docs/home.png) [![Watch Oboe open MacRumors](docs/demo.gif)](docs/demo.gif)
+[![Watch Oboe open MacRumors](docs/demo.gif)](docs/demo.gif)
 
 ## 📖 Start reading while the pictures arrive
 
@@ -45,6 +45,8 @@ The Newton can open plain HTTP pages, submit simple searches and display small G
 **Can I see the original page?** Enable previews in the Windows tray menu, tap the page title and choose **Page preview**. Some sites block access or require interactive scripts.
 
 **Why use a trusted home network?** The connection between the Newton and the helper is unencrypted. Anyone who can reach the helper can use it. When you open an HTTPS address, the helper automatically encrypts its connection to that site. Plain HTTP stays unencrypted.
+
+**How do I check for updates?** On the Newton, use **Check for Updates** to compare your copy of Oboe with the package on your helper. On the computer, open the helper dashboard and choose **Check for updates**. A signed GitHub feed also offers helper upgrades and optional daily checks. Results appear in the dashboard. There are no automatic tray alerts.
 
 **Can I update from In Box?** Check for Updates saves the package there. If Put Away reports that Oboe is already on Internal, keep your installed copy. Deleting Oboe can crash an MP2100. See [known issues](SUPPORT.md).
 

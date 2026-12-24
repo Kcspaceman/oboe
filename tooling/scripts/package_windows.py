@@ -9,6 +9,7 @@ import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import oboe_updates
+from helper_state import VERSION
 from package_helper import package, ROOT
 
 
@@ -22,13 +23,17 @@ def build():
     manifest = json.loads((ROOT/"newton/tntk/generated/manifest.json").read_text())
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
+        metadata = folder/"Version.cs"
+        metadata.write_text(f'[assembly: System.Reflection.AssemblyVersion("{VERSION}.0")]\n'
+                            f'[assembly: System.Reflection.AssemblyInformationalVersion("{VERSION}")]\n',
+                            encoding="ascii")
         exe = folder/"Oboe Helper.exe"
         subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
-                        "/optimize+", "/out:"+str(exe), str(ROOT/"helper/Tray.cs")], check=True)
+                        "/optimize+", "/out:"+str(exe), str(metadata), str(ROOT/"helper/Tray.cs")], check=True)
         listener = folder/"runtime"/"Oboe Helper.exe"
         listener.parent.mkdir()
         subprocess.run([str(compiler), "/nologo", "/target:exe", "/platform:x64",
-                        "/optimize+", "/out:"+str(listener), str(ROOT/"helper/Server.cs")], check=True)
+                        "/optimize+", "/out:"+str(listener), str(metadata), str(ROOT/"helper/Server.cs")], check=True)
         oboe_updates.publish(folder, manifest, Path(manifest["package"]).read_bytes())
         source = package(folder)
         with ZipFile(source["file"]) as src, ZipFile(target, "w", ZIP_DEFLATED) as out:
