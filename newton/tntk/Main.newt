@@ -90,6 +90,22 @@ OboeSiteTab := {
 };
 mainView := {
   _proto:protoApp, viewChildren:[], viewFormat:vfFillWhite,
+  discovery:nil,foundHelpers:nil,helperButton:nil,
+  FindHelpers:func() begin
+    if discovery or appClosed then return nil;
+    self.foundHelpers:=[];
+    self.discovery:={_proto:OboeDiscovery,app:self};
+    self:DiscoveryChanged(); discovery:Start();
+  end,
+  DiscoveryChanged:func() begin
+    local label:="Set up helper";
+    if discovery then label:="Searching..."
+    else if StrLen(controller.transport.helperURL)>0 then label:="Preferences"
+    else if Length(foundHelpers)>0 then label:="Helper found";
+    if helperButton then SetValue(helperButton,'text,label);
+    if self.helperSlip then self.helperSlip:ShowFound();
+    if not discovery then OboeDiagnostics:Log("OBOE_DISCOVERY_DONE "&NumberStr(Length(foundHelpers)));
+  end,
   title:kAppLabel, buildID:kBuildID, diagnostics:OboeDiagnostics, previewPrototype:OboePreview, preview:nil,
   browserPrototype:OboeBrowser, transportPrototype:OboeTransport, layoutPrototype:OboeLayout, bookmarksPrototype:OboeBookmarks, bookmarks:nil, ink:nil, inkView:nil, inkTargets:nil, controller:nil, fieldViews:nil,
   memory:OboeMemory,metrics:nil,addressSlip:nil,informationSlip:nil,updates:nil,benchmark:nil,usage:nil,usageDirty:0,countedImage:-1,
@@ -211,7 +227,7 @@ mainView := {
   ViewSetupDoneScript:func() begin
     try begin
       self.stepChildren:=Clone(stepChildren); self.appClosed:=nil; self.focusSerial:=focusSerial+1;
-      self.controller:={_proto:browserPrototype,presenter:self,transport:{_proto:transportPrototype},
+      self.foundHelpers:=[]; self.controller:={_proto:browserPrototype,presenter:self,transport:{_proto:transportPrototype},
         imageWidth:Min(width-28,kOboeLimits.image_width),
         imageHeight:Min(reader.viewBounds.bottom-reader.viewBounds.top-36,kOboeLimits.image_height)};
       self.bookmarks:={_proto:bookmarksPrototype}; bookmarks:Init();
@@ -237,12 +253,17 @@ mainView := {
       if HasSlot(bookmarks.prefs,'browsingMode) then controller.transport.mode:=bookmarks.prefs.browsingMode;
       controller:Init(); self.ink:={_proto:OboeInk,browser:self}; ink:Init(); controller:Navigate(controller.homeURL);
       self.welcomeSound:={_proto:OboeSound}; welcomeSound:PlayWelcome();
+      if StrLen(controller.transport.helperURL)=0 and not HasSlot(bookmarks.prefs,'discoveryTried) and not StrEqual(controller.transport.mode,"direct") then begin
+        local saved:=Clone(bookmarks.prefs); saved.discoveryTried:=true;
+        try begin EntryReplaceXmit(bookmarks.prefs,saved,'|Oboe:OpenAI|); bookmarks:Init(); end onexception |evt| do nil;
+        self:FindHelpers();
+      end;
       self:WatchCaret(focusSerial); OboeDiagnostics:Log("OBOE_READER_READY");
     end onexception |evt| do self:ReportError();
   end,
   ViewQuitScript:func() begin
     if appClosed then return nil;
-    self.appClosed:=true;
+    self.appClosed:=true; if discovery then discovery:Finish(); self.helperButton:=nil;
     self:StopLightWatch();
     if updates then updates:Shutdown();
     OboeTimers:Cancel(self,'pulseTimer);
@@ -387,6 +408,7 @@ mainView := {
     end;
   end,
   ClearReader:func() begin
+    self.helperButton:=nil;
     if figures then figures:Reset();
     self.keyLink:=nil; self.readerSerial:=readerSerial+1;
     self.bodyViews:=nil; self.imagePending:=nil; self.linkViews:=[]; self.linkTemplates:=[]; self.fieldViews:=[]; self.inkTargets:=[]; self.textRuns:=[]; self.textLayer:=nil; self.imageView:=nil;
@@ -397,6 +419,7 @@ mainView := {
     self.pinnedMenuID:=nil; menuHost:Hide();
   end,
   WillNavigate:func() begin
+    if discovery then discovery:Finish();
     if figures then figures:Reset();
     self:CloseProgress();
     self:StopLightWatch();
@@ -488,12 +511,12 @@ mainView := {
   HomeActions:func(y) begin
     local left:=(width-304) div 2;
     local setup:="Set up helper";
-    if StrLen(controller.transport.helperURL)>0 then setup:="Preferences";
+    if StrLen(controller.transport.helperURL)>0 then setup:="Preferences" else if Length(foundHelpers)>0 then setup:="Helper found";
     self:AddReader({_proto:protoTextButton,browser:self,text:"Open address",viewFont:ROM_fontSystem10,
       viewBounds:SetBounds(left,y,left+98,y+23),buttonClickScript:func() browser:OpenAddress()});
     self:AddReader({_proto:protoTextButton,browser:self,text:"Bookmarks",viewFont:ROM_fontSystem10,
       viewBounds:SetBounds(left+104,y,left+192,y+23),buttonClickScript:func() browser.bookmarkButton:ButtonClickScript()});
-    self:AddReader({_proto:protoTextButton,browser:self,text:setup,viewFont:ROM_fontSystem10,
+    self.helperButton:=self:AddReader({_proto:protoTextButton,browser:self,text:setup,viewFont:ROM_fontSystem10,
       viewBounds:SetBounds(left+198,y,left+296,y+23),buttonClickScript:func() browser:OpenHelperSettings()});
     y+32;
   end,
@@ -1345,11 +1368,56 @@ mainView.OpenHelperSettings := func() begin
   SetValue(slip.collectMetrics,'viewValue,bookmarks:Setting('diagnostics));
   SetValue(slip.autoImages,'viewValue,bookmarks:Setting('autoImages)); SetValue(slip.tapSounds,'viewValue,bookmarks:Setting('tapSounds)); self.helperSlip:=slip;
   slip.mode:=controller.transport.mode; SetValue(slip.modeButton,'text,slip:ModeLabel()); slip.ready:=true;
-  SetKeyView(slip.entry,StrLen(slip.entry.text));
+  slip:ShowFound(); SetKeyView(slip.entry,StrLen(slip.entry.text));
 end;
 mainView.helperTemplate := {
   _proto:protoFloatNGo,title:"Oboe preferences",browser:nil,fixingPrefix:nil,
-  section:0,ready:nil,saveSerial:0,changedReading:nil,
+  section:0,ready:nil,saveSerial:0,changedReading:nil,probe:nil,chosen:nil,
+  ShowFound:func() begin
+    if not ready then return nil;
+    local title:="Find Helper"; local note:="Enter the address from the dashboard.";
+    if browser.discovery then begin title:="Stop search"; note:="Looking on this network..."; end
+    else if Length(browser.foundHelpers)>0 then begin
+      title:="Choose helper"; note:="Check the address before choosing.";
+    end;
+    SetValue(findButton,'text,title); SetValue(message,'text,note);
+  end,
+  FindOrChoose:func(button) begin
+    if probe then return nil;
+    if browser.discovery then begin browser.foundHelpers:=[]; browser.discovery:Finish(); return nil; end;
+    if Length(browser.foundHelpers)=0 then browser:FindHelpers()
+    else begin
+      local menu:=Clone(browser.foundHelpers); AddArraySlot(menu,"Search again");
+      button.popup:=menu; button:PopupMenu(menu,nil);
+    end;
+  end,
+  Choose:func(index) begin
+    if index=Length(browser.foundHelpers) then return browser:FindHelpers();
+    if index<0 or index>=Length(browser.foundHelpers) or probe then return nil;
+    local t:=browser.controller.transport;
+    if t.active and not t.active.done then return SetValue(message,'text,"Wait for the page to finish.");
+    self.chosen:=browser.foundHelpers[index]; self.atChoice:=Clone(entry.text);
+    self.probe:={_proto:t.driverPrototype,limits:Clone(t.driverPrototype.limits)};
+    probe.limits.request_seconds:=6; probe.limits.redirects:=0;
+    t.active:=probe; SetValue(message,'text,"Checking helper...");
+    probe:Get(chosen&"/health",1,self,2048);
+  end,
+  HTTPComplete:func(response,id) begin
+    local driver:=probe; self.probe:=nil;
+    if not browser.appClosed then browser.controller.transport:BeginPending();
+    if not ready or not OboeURL:Exact(entry.text,atChoice) then return nil;
+    local valid:=nil;
+    try begin
+      if response.status=200 and not response.error then begin
+        local body:=driver:Text(response.body,response.contentType);
+        valid:=StrPos(body,"\"service\": \"oboe-helper\"",0)<>nil and StrPos(body,"\"ok\": true",0)<>nil;
+      end;
+    end onexception |evt| do nil;
+    if valid then begin
+      SetValue(entry,'text,chosen); OboeTimers:Cancel(self,'prefsTimer); self:SaveHelper();
+      SetKeyView(entry,StrLen(chosen)); OboeDiagnostics:Log("OBOE_DISCOVERY_SAVED");
+    end else SetValue(message,'text,"No reply. Try another address.");
+  end,
   ChangeReading:func(which,index) begin
     local v:=Clone(browser.reading); v[which]:=index;
     if which=4 then begin SetValue(autoImages,'viewValue,index=0); self:SaveOptions(); end
@@ -1366,7 +1434,10 @@ mainView.helperTemplate := {
     if index=0 then SetKeyView(entry,StrLen(entry.text)) else SetKeyView(nil,0);
   end,
   ViewSetupDoneScript:func() self:ShowSection(0),
-  ViewQuitScript:func() begin OboeTimers:Cancel(self,'prefsTimer); self:SaveHelper(); self.ready:=nil; self.saveSerial:=saveSerial+1; browser:CloseKeyboards(); if browser.helperSlip=self then browser.helperSlip:=nil;
+  ViewQuitScript:func() begin OboeTimers:Cancel(self,'prefsTimer); self:SaveHelper(); self.ready:=nil;
+    if probe and not probe.done then probe:Cancel();
+    if browser.discovery then browser.discovery:Finish();
+    if not browser.appClosed then browser:DiscoveryChanged(); self.saveSerial:=saveSerial+1; browser:CloseKeyboards(); if browser.helperSlip=self then browser.helperSlip:=nil;
     if changedReading and not browser.appClosed then AddDeferredSend(browser,'ReflowReading,nil);
   end,
   ReorientToScreen:ROM_DefRotateFunc,
@@ -1429,6 +1500,9 @@ mainView.helperTemplate := {
     {_proto:protoKeyboardButton,prefsGroup:0,defaultKeyboard:'alphaKeyboard,viewBounds:{left:250,top:106,right:282,bottom:128}},
     {_proto:protoTextButton,prefsGroup:0,text:"Clear",viewFont:ROM_fontSystem10,viewBounds:{left:67,top:106,right:124,bottom:128},
       ButtonClickScript:func() begin SetValue(browser.helperSlip.entry,'text,"http://"); SetKeyView(browser.helperSlip.entry,7); end},
+    {_proto:protoTextButton,prefsGroup:0,text:"Find Helper",viewFont:ROM_fontSystem10,
+      viewBounds:{left:130,top:106,right:243,bottom:128},ViewSetupFormScript:func() self:Parent().findButton:=self,
+      ButtonClickScript:func() self:Parent():FindOrChoose(self),PickActionScript:func(index) self:Parent():Choose(index)},
     {_proto:protoStaticText,prefsGroup:0,text:"Use the PC's LAN address and port.\rLeave http:// alone to turn the helper off.",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,
       viewBounds:{left:10,top:139,right:275,bottom:178}},
     {_proto:@164,prefsGroup:0,text:"Automatically load images",viewValue:true,viewFont:ROM_fontSystem10,
@@ -1558,7 +1632,7 @@ mainView.informationTemplate := {
         TextBox("Oboe",{font:ROM_fontSystem12Bold,justification:'left},SetBounds(0,0,40,20));
         TextBox(kOboeRelease.version&"   /   Newton OS 2.1",{font:ROM_fontSystem12,justification:'left},SetBounds(49,0,264,20)); end});
       y:=30;
-      AddStepView(canvas,{_proto:protoStaticText,text:"Kerry Cupit &\rChatGPT Astra & Sol",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,viewBounds:SetBounds(0,y,155,y+28)});
+      AddStepView(canvas,{_proto:protoStaticText,text:"The author &\rChatGPT Astra & Sol",viewFont:ROM_fontSystem10,viewJustify:vjLeftH+vjTopV,viewBounds:SetBounds(0,y,155,y+28)});
       self.website:=AddStepView(canvas,{_proto:protoTextButton,text:"spaceman.ca",slip:self,viewFont:ROM_fontSystem10,viewBounds:SetBounds(165,y+2,264,y+22),ButtonClickScript:func() begin local app:=slip.browser; slip:Close(); app:Navigate("http://spaceman.ca"); end});
       y:=y+29;
       AddStepView(canvas,{viewClass:clView,viewFlags:vVisible,viewBounds:SetBounds(0,y,264,y+3),ViewDrawScript:func() self:DrawShape(MakeLine(0,1,263,1),{penSize:1})}); y:=y+11;

@@ -1,6 +1,7 @@
 """Small LAN discovery protocol; HTTP health verification precedes selection."""
 import ipaddress
 import json
+import re
 import secrets
 import socket
 import threading
@@ -8,6 +9,7 @@ import time
 from urllib.request import build_opener, ProxyHandler, Request
 
 DISCOVERY_PORT = 19880
+NEWTON_GROUP = '239.255.198.80'
 
 
 def local_addresses():
@@ -38,6 +40,16 @@ class DiscoveryResponder:
         self.port = self.socket.getsockname()[1]
         self.http_port = http_port
         self.addresses = local_addresses() if bind == '0.0.0.0' else [bind]
+        # Some emulator network backends cannot forward limited broadcasts.
+        if bind == '0.0.0.0':
+            from network_policy import local_peer
+            for address in self.addresses:
+                if local_peer(address):
+                    try:
+                        membership = socket.inet_aton(NEWTON_GROUP) + socket.inet_aton(address)
+                        self.socket.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+                    except OSError:
+                        pass  # Broadcast discovery still works on this interface.
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
@@ -49,10 +61,23 @@ class DiscoveryResponder:
                 data, peer = self.socket.recvfrom(1024)
                 from network_policy import local_peer
                 if not local_peer(peer[0]): continue
+                # Only advertise the interface that would reply to this Newton.
+                match = re.fullmatch(rb'OboeFind1\|([0-9-]{3,32})', data)
+                if match:
+                    if time.monotonic()-last < .1:
+                        continue
+                    last = time.monotonic()
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                        route.connect(peer)
+                        address = route.getsockname()[0]
+                    if local_peer(address):
+                        reply = b'OboeHere1|' + match[1] + f'|{address}|{self.http_port}'.encode()
+                        self.socket.sendto(reply, peer)
+                    continue
                 request = json.loads(data)
                 if not isinstance(request, dict): continue
                 nonce = request.get('nonce', '')
-                if request.get('query') != 'oboe-helper-v1' or len(nonce) != 16:
+                if request.get('query') != 'oboe-helper-v1' or not isinstance(nonce,str) or len(nonce) != 16:
                     continue
                 if time.monotonic()-last < .1:
                     continue

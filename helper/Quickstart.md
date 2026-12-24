@@ -6,7 +6,8 @@ Oboe Helper runs on a computer on the same trusted network as your Newton. It re
 
 1. Extract **Oboe-helper-Windows.zip** to a folder you can write to. Keep the files together.
 2. Open **Oboe Helper.exe** in the top folder. If Windows asks about network access, allow Oboe Helper on trusted private networks only.
-3. Copy the dashboard's LAN address, including http:// and the port, into Oboe Preferences. Choose Auto and open Wikipedia on the Newton.
+3. Open Oboe on your Newton. With no saved helper, it looks for one the first time you open it in Auto mode. Tap **Helper found**, then **Choose helper**. Select the address that matches your dashboard.
+4. To look again, open Preferences and tap **Find Helper**, or **Choose helper → Search again**. For manual setup, enter the dashboard's LAN address, including http:// and the port. Choose Auto and open Wikipedia.
 
 Double-click the green O in the notification area to reopen the dashboard. Right-click it to start at sign-in, enable page previews or quit. Closing the dashboard leaves the helper running. Enabling previews installs Chromium and restarts the helper. Finish transfers first.
 
@@ -14,7 +15,7 @@ Keep the same folder when possible. Moving the listener can prompt Windows to as
 
 ## Connection problems
 
-Check the dashboard on the computer at http://127.0.0.1:8080/. On the Newton use the LAN address shown there. Check the private firewall rule and guest Wi-Fi isolation. If the computer's address changes, update Preferences.
+Check the dashboard on the computer at http://127.0.0.1:8080/. On the Newton use the LAN address shown there. Check the private firewall rule and guest Wi-Fi isolation. If the computer's address changes, use Find Helper again. Networks that block local UDP discovery on port 19880 can still allow you to connect by entering the address yourself.
 
 ## Run from source
 

@@ -1,46 +1,53 @@
 # Oboe
 
-A web reader for the Apple Newton MessagePad 2100. Follow a link with the pen, write in the margins and pick up where you left off.
+**Today's web, made to read on a Newton.**
 
-[Downloads](https://github.com/Kcspaceman/oboe/releases) · [Setup](https://kcspaceman.github.io/oboe/setup.html) · [FAQ](https://kcspaceman.github.io/oboe/faq.html) · [Watch MacRumors load](docs/demo.gif)
+Open the morning news, follow a link or look something up on Wikipedia. Oboe fits the story to your MessagePad, with room for headlines, photographs and a note in your own handwriting.
+
+[Get Oboe](https://github.com/Kcspaceman/oboe/releases) · [Set up your Newton](https://kcspaceman.github.io/oboe/setup.html) · [Watch Oboe open MacRumors](docs/demo.gif)
 
 ![Oboe Home](docs/home.png) ![Reading on a Newton](docs/reading.png)
 
-## Features
+## 📖 Start reading while the pictures arrive
 
-- Read HTTP pages and small GIFs directly on the Newton.
-- Use the optional Oboe Helper for HTTPS, converted pictures and page previews.
-- Search with simple GET forms, save bookmarks and revisit cached pages with Back and Forward.
-- Read long articles in sections, annotate with ink and navigate with a Newton Keyboard.
-- Download Newton packages to In Box for installation.
+Oboe gives the words a head start. Photos load as you reach them, scaled to the screen in 16 shades of gray. Headings, captions, lists and links help you find your way around a page. At the end of a long section, press Page Down to keep reading.
 
-## Requirements
+Tap a link with the pen. Write a search term in a field. Add a bookmark or leave an ink mark beside a passage. Hold either history arrow to jump back several pages. When a page is still in the cache, Oboe can bring it back without downloading the text again.
 
-- A MessagePad 2100 with Newton OS 2.1, 4 MiB RAM, Newton Internet Enabler (NIE), a working network connection and **NHttpLib 3.5**. Oboe also runs in Einstein with equivalent networking.
-- **IC/VC** for installing downloaded packages with In Box → Put Away. Ordinary browsing doesn't require it.
-- For HTTPS, a computer on the same trusted network. The portable helper runs on 64-bit Windows. The [source edition](helper/Quickstart.md) uses Python 3.12.
+## Two ways to browse
 
-## Installation
+The Newton can open plain HTTP pages, submit simple searches and display small GIFs on its own. For HTTPS sites, run **Oboe Helper** on a computer on your network. It turns modern pages and large images into smaller pieces the Newton can display. You decide whether to enable a browser preview for a look at the original layout.
 
-1. Back up your Newton. Install NIE, the driver for your network card and NHttpLib 3.5. Confirm Internet Setup connects.
-2. Download **Oboe.pkg** from [Releases](https://github.com/Kcspaceman/oboe/releases). Transfer it with your Newton package installer and open Oboe in Extras.
-3. Tap **The first website** on Home to check direct HTTP.
-4. For HTTPS, extract **Oboe-helper-Windows.zip** and open **Oboe Helper.exe**. Enter the dashboard's LAN address and port in Oboe Preferences, select Auto and open Wikipedia.
+## What you'll need
+
+- A MessagePad 2100 with Newton OS 2.1 and 4 MiB RAM, a working network connection, Newton Internet Enabler (NIE) and NHttpLib 3.5. Einstein works with the same Newton software.
+- IC/VC if you want to install downloaded packages with **Put Away** in In Box.
+- For HTTPS, a computer on the same trusted network. The portable helper runs on 64-bit Windows. The [source version](helper/Quickstart.md) uses Python 3.12.
+
+## Get started
+
+1. Back up the Newton. Install NIE, your network card driver and NHttpLib 3.5. Check your connection in Internet Setup.
+2. Transfer [Oboe.pkg](https://github.com/Kcspaceman/oboe/releases) with your Newton package installer. Open Oboe in Extras and tap **The first website** to try direct HTTP.
+3. For HTTPS, extract **Oboe-helper-Windows.zip** and open **Oboe Helper.exe**. On the Newton, open Preferences and tap **Find Helper**. Choose the address shown on your computer, then try Wikipedia.
 
 ## FAQ
 
-**Do I need a proxy account?** No. Your own computer can run the helper. The Newton link is unencrypted, so use public pages and avoid passwords.
+**Can I connect by hand?** Yes. Enter the full address from the helper dashboard in Preferences. Oboe remembers it.
 
-**Will Oboe find my computer?** Enter its address once on the Newton. Oboe remembers it. Update Preferences if the computer's address changes.
+**Can I see the original page?** Enable previews in the Windows tray menu, tap the page title and choose **Page preview**. Some sites block access or require interactive scripts.
 
-**Why does a site look different?** Oboe lays out text and images for the Newton. For a visual snapshot, enable previews from the helper tray menu, tap the page title and choose Page preview. Interactive JavaScript, streaming and secure sign-in are outside scope.
+**Can I sign in?** Stick to public reading. Even with HTTPS upstream, the connection from the Newton to your computer is unencrypted.
+
+**Should I delete Oboe before updating?** No. Close Oboe and install the update from In Box. Read the [known issues](SUPPORT.md) before upgrading.
 
 [More questions](https://kcspaceman.github.io/oboe/faq.html) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 
 ## Authors and tools
 
-Kerry Cupit, a hobbyist programmer for 20 years, conceived Oboe, directed development and tested it on a real MP2100. Over roughly three months, Kerry worked with Sol 6.1, Sol 6.2 and Astra 6.3. These AI collaborators wrote most of the code and helped design, debug and test the reader and helper.
+The author has been a hobbyist programmer for 20 years. The idea behind Oboe was simple. Could a MessagePad still be a pleasant place to read today's web, using the pen, the screen and the software it already had?
 
-[Codex](https://openai.com/codex/) supported development. [tntk](https://github.com/ekoeppen/tntk) compiled the NewtonScript packages. [Einstein](https://github.com/pguyot/Einstein) made repeatable Newton tests and screen captures possible. Pillow prepares images, and Playwright and Chromium render optional previews.
+Over roughly three months, the author guided the design and tested Oboe on a real MP2100. Sol 6.1, Sol 6.2 and Astra 6.3 wrote most of the code and helped develop, debug and test the reader and helper.
+
+Development used [Codex](https://openai.com/codex/), the [tntk](https://github.com/ekoeppen/tntk) NewtonScript compiler and [Einstein](https://github.com/pguyot/Einstein) for repeatable tests and screenshots. Pillow prepares images. Playwright and Chromium render optional previews.
 
 [Build](BUILD.md) · [Contribute](CONTRIBUTING.md) · [Changes](CHANGELOG.md) · [GPLv3](LICENSE) · [Credits](NOTICES.md)

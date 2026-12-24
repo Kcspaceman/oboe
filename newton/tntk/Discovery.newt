@@ -1,0 +1,76 @@
+// One short NIE UDP session. A reply is a suggestion, never a saved setting.
+OboeDiscovery := {
+  app:nil,ep:nil,link:nil,bound:nil,connected:nil,closed:nil,nonce:nil,
+  Start:func() begin
+    self.nonce:=NumberStr(TimeInSeconds())&"-"&NumberStr(Ticks());
+    OboeTimers:Arm(self,'timeout,'Finish,nil,10000);
+    try InetGrabLink(nil,self,'LinkReady) onexception |evt| do self:Finish();
+  end,
+  Released:func(id,status,err) nil,
+  LinkReady:func(id,status,err) begin
+    if err then return self:Finish();
+    if status.linkStatus<>'connected then return nil;
+    if closed then return InetReleaseLink(id,self,'Released);
+    self.link:=id;
+    try begin
+      self.ep:={_proto:@383,_parent:self};
+      ep:Instantiate(ep,[{label:"inet",type:'service,opCode:512,result:nil},
+        {label:"ilid",type:'option,opCode:512,result:nil,form:'template,data:{arglist:[id],typeList:['struct,'ulong]}},
+        {label:"itsv",type:'option,opCode:512,result:nil,form:'template,data:{arglist:[2],typeList:['struct,'ulong]}}]);
+      ep:Bind([{label:"ilpt",type:'option,opCode:512,result:nil,form:'template,data:{arglist:[0,true],typeList:['struct,'short,'boolean]}}],nil);
+      self.bound:=true; ep:Connect(nil,nil); self.connected:=true;
+      ep:SetInputSpec({form:'string,rcvFlags:2,termination:{useEOP:true},
+        rcvOptions:[{label:"iuss",type:'option,opCode:1024,result:nil,form:'template,
+          data:{arglist:[0,0,0,0,0],typeList:['struct,'byte,'byte,'byte,'byte,'short]}}],
+        // Removing a live receive spec completes it with -16005.
+        CompletionScript:func(endpoint,options,result) begin
+          if result and result<>-16005 then OboeDiagnostics:Log("OBOE_DISCOVERY_RECEIVE "&NumberStr(result));
+        end,
+        inputScript:func(endpoint,data,why,options) begin
+          try endpoint._parent:Reply(data,options[0].data.arglist) onexception |evt| do nil;
+        end});
+      self:Send([239,255,198,80,19880]);
+      self:Send([255,255,255,255,19880]);
+      OboeTimers:Arm(self,'timeout,'Finish,nil,2300);
+    end onexception |evt| do begin OboeDiagnostics:Log("OBOE_DISCOVERY_ERROR "&SymbolName(CurrentException().name)); self:Finish(); end;
+  end,
+  Send:func(destination) begin
+    try ep:Output("OboeFind1|"&nonce,[{label:"iuds",type:'option,opCode:512,result:nil,form:'template,
+      data:{arglist:destination,typeList:['struct,'byte,'byte,'byte,'byte,'short]}}],{form:'string,sendFlags:2})
+    onexception |evt| do nil;
+  end,
+  Reply:func(data,source) begin
+    if closed or not IsString(data) or StrLen(data)>80 or source[4]<>19880 or Length(app.foundHelpers)>=6 then return nil;
+    local parts:=OboeWire:Split(data,"|");
+    if Length(parts)<>4 or not StrEqual(parts[0],"OboeHere1") or not StrEqual(parts[1],nonce) then return nil;
+    local octets:=OboeWire:Split(parts[2],".");
+    if Length(octets)<>4 then return nil;
+    // Einstein user networking supplies the multicast destination as sender.
+    local virtual:=OboeDiagnostics:IsEinstein() and source[0]=239 and source[1]=255 and source[2]=198 and source[3]=80;
+    for i:=0 to 3 do begin
+      local n:=OboeWire:Integer(octets[i]);
+      if n>255 or not StrEqual(NumberStr(n),octets[i]) or (not virtual and source[i]<>n) then return nil;
+    end;
+    local port:=OboeWire:Integer(parts[3]);
+    if port<1 or port>65535 or StrEqual(octets[0],"127") or StrPos(parts[2],"169.254.",0)=0 then return nil;
+    local address:="http://"&parts[2]&":"&NumberStr(port);
+    if OboeURL:IsLocal(address) and not OboeWire:Contains(app.foundHelpers,address) then AddArraySlot(app.foundHelpers,address);
+  end,
+  Finish:func() begin
+    if closed then return nil;
+    self.closed:=true; OboeTimers:Cancel(self,'timeout);
+    if ep then begin
+      try ep:SetInputSpec(nil) onexception |evt| do nil;
+      if connected then try ep:Disconnect(true,nil) onexception |evt| do nil;
+      if bound then try ep:UnBind(nil) onexception |evt| do nil;
+      try ep:Dispose() onexception |evt| do nil;
+      self.ep:=nil;
+    end;
+    if link then try InetReleaseLink(link,self,'Released) onexception |evt| do nil;
+    if app and app.discovery=self then begin
+      app.discovery:=nil;
+      if not app.appClosed then app:DiscoveryChanged();
+    end;
+    self.app:=nil;
+  end,
+};

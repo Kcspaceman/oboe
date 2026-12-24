@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.0-beta.17.2
+
+Oboe can find nearby computers running Oboe Helper 0.10.5. Choose a computer in Preferences or enter its address yourself. See [known issues](SUPPORT.md) before updating.
+
 ## 1.0.0-beta.17.1
 
 The Windows network listener now runs as Oboe Helper. The tray menu handles previews and startup without command files. The setup guide lists Newton dependencies and the demo follows a MacRumors bookmark.

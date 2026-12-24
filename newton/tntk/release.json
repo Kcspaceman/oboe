@@ -1,5 +1,5 @@
 {
-  "releaseNumber": 24,
-  "version": "1.0.0-beta.17.1",
-  "notes": "Windows helper 0.10.4 identifies its network service as Oboe Helper. Updated setup guide and demo."
+  "releaseNumber": 25,
+  "version": "1.0.0-beta.17.2",
+  "notes": "Find Helper on your local network with Oboe Helper 0.10.5. Manual addresses still work."
 }

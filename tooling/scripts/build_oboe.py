@@ -15,7 +15,7 @@ def build(publish=True, release=None, release_info=None):
     directory=ROOT/'newton/tntk';generated=directory/'generated';generated.mkdir(exist_ok=True)
     if release_info is None:
         release_info=json.loads((directory/'release.json').read_text(encoding='utf-8'))
-    modules=['Icon.newt','Memory.newt','Diagnostics.newt','Sound.newt','Wire.newt','URL.newt','Layout.newt','Cache.newt','Core.newt','Http.newt','Html.newt','Raster.newt','Gif.newt','Transport.newt','Figures.newt','Bookmarks.newt','Preview.newt','Packages.newt','Updates.newt','Ink.newt','Benchmark.newt','Main.newt']
+    modules=['Icon.newt','Memory.newt','Diagnostics.newt','Sound.newt','Wire.newt','URL.newt','Layout.newt','Cache.newt','Core.newt','Http.newt','Html.newt','Raster.newt','Gif.newt','Transport.newt','Figures.newt','Bookmarks.newt','Preview.newt','Packages.newt','Updates.newt','Ink.newt','Benchmark.newt','Discovery.newt','Main.newt']
     modules=[name for name in modules if (directory/name).exists()]
     sources=[(directory/name).read_text(encoding='utf-8') for name in modules]
     manifest_path=generated/'manifest.json'
