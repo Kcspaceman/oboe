@@ -512,11 +512,11 @@ mainView := {
     local left:=(width-304) div 2;
     local setup:="Set up helper";
     if StrLen(controller.transport.helperURL)>0 then setup:="Preferences" else if Length(foundHelpers)>0 then setup:="Helper found";
-    self:AddReader({_proto:protoTextButton,browser:self,text:"Open address",viewFont:ROM_fontSystem10,
+    self:AddReader({_proto:protoTextButton,nativeControl:true,browser:self,text:"Open address",viewFont:ROM_fontSystem10,
       viewBounds:SetBounds(left,y,left+98,y+23),buttonClickScript:func() browser:OpenAddress()});
-    self:AddReader({_proto:protoTextButton,browser:self,text:"Bookmarks",viewFont:ROM_fontSystem10,
+    self:AddReader({_proto:protoTextButton,nativeControl:true,browser:self,text:"Bookmarks",viewFont:ROM_fontSystem10,
       viewBounds:SetBounds(left+104,y,left+192,y+23),buttonClickScript:func() browser.bookmarkButton:ButtonClickScript()});
-    self.helperButton:=self:AddReader({_proto:protoTextButton,browser:self,text:setup,viewFont:ROM_fontSystem10,
+    self.helperButton:=self:AddReader({_proto:protoTextButton,nativeControl:true,browser:self,text:setup,viewFont:ROM_fontSystem10,
       viewBounds:SetBounds(left+198,y,left+296,y+23),buttonClickScript:func() browser:OpenHelperSettings()});
     y+32;
   end,

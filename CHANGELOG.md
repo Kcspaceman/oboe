@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.0-rc.1
+
+Open address, Bookmarks and Preferences on the welcome screen now use Newton button tracking. Oboe Helper 0.10.6 opens the matching product roundup from the MacRumors Buyer's Guide chooser. Newton packages now carry the release number. Read [known issues](SUPPORT.md) before updating an existing installation.
+
 ## 1.0.0-beta.17.2
 
 Oboe can find nearby computers running Oboe Helper 0.10.5. Choose a computer in Preferences or enter its address yourself. See [known issues](SUPPORT.md) before updating.

@@ -77,8 +77,16 @@ def build(publish=True, release=None, release_info=None):
     (generated/'Main.newt').write_text(preamble+constants+fixtures+'\n'.join(sources),encoding='utf-8')
     project=directory/'Oboe.nprj'
     pkg=compile_project(project)
+    # TNTK emits version 1 for every package. Give desktop installers
+    # the same monotonic version number as the update manifest.
+    binary=bytearray(pkg.read_bytes())
+    if binary[:8] != b'package0' or len(binary)<32:
+        raise RuntimeError('Unexpected Newton package header')
+    if release:
+        binary[16:20]=release_info['releaseNumber'].to_bytes(4,'big')
+        pkg.write_bytes(binary)
     if pkg.stat().st_size>limits.PACKAGE_BYTES: raise RuntimeError('Package exceeds 3 MiB')
-    manifest={'buildID':digest,'appSymbol':'Oboe:OpenAI','packageName':'Oboe:kcupit:Browser','creator':'kcupit','package':str(pkg),'bytes':pkg.stat().st_size,
+    manifest={'buildID':digest,'nativePackageVersion':int.from_bytes(binary[16:20],'big'),'appSymbol':'Oboe:OpenAI','packageName':'Oboe:kcupit:Browser','creator':'kcupit','package':str(pkg),'bytes':pkg.stat().st_size,
               'sha256':hashlib.sha256(pkg.read_bytes()).hexdigest(),'wireVersion':2,'modules':modules,'compilerSHA256':compiler_sha,
               'profile':'release' if release else 'regression',
               'platformSHA256':platform_sha,

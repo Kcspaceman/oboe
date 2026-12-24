@@ -4,7 +4,7 @@
 
 This has happened more than once on hardware, including just after closing Oboe following an update download. The cause is still unknown. Emulator tests have not reproduced the crash.
 
-**You don't need to delete Oboe to update it.** Let the download finish, close Oboe, then open In Box and use Put Away with IC/VC. Avoid removing Oboe while this issue is under investigation.
+**Keep your installed copy.** Check for Updates downloads a package to In Box. On an MP2100 with Oboe already on Internal, Put Away can refuse the second copy. The download leaves the running version unchanged. Avoid removing Oboe while we investigate.
 
 ## Get help
 

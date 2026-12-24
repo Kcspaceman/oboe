@@ -167,11 +167,34 @@ def reading_landmarks(root,url):
         root.children=heads+[main,nav]
 
 
+def link_product_roundups(root):
+    """The Buyer's Guide chooser jumps into tabs that a reader cannot open."""
+    sections = {n.attrs['id']: n for n in walk_nodes(root)
+                if n.tag == 'div' and n.attrs.get('id')}
+    targets = {}
+    for link in walk_nodes(root):
+        if link.tag != 'a':
+            continue
+        href = link.attrs.get('href') or ''
+        if not href.startswith('#') or href[1:] not in sections:
+            continue
+        if href not in targets:
+            heading = next((n for n in walk_nodes(sections[href[1:]]) if n.tag == 'h2'), None)
+            targets[href] = {a.text().strip(): a.attrs['href'] for a in walk_nodes(heading)
+                             if a.tag == 'a' and re.fullmatch(
+                                 r'https://www\.macrumors\.com/roundup/[\w-]+/', a.attrs.get('href') or '')} if heading else {}
+        label = link.text().strip()
+        if label and label in targets[href]:
+            link.attrs['href'] = targets[href][label]
+
+
 def prepare_html(source,url=""):
     tree=Tree(); tree.feed(source); tree.close(); reading_landmarks(tree.root,url)
     # UNNA wraps directory rows in nested layout tables. Keep actual entries,
     # parent navigation and file names together without repeated menu icons.
     location=urlsplit(url)
+    if location.hostname == "buyersguide.macrumors.com":
+        link_product_roundups(tree.root)
     if location.hostname in {"www.unna.org","unna.org"} and location.path=="/view.php":
         entries=[]
         for node in walk_nodes(tree.root):

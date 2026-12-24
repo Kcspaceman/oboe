@@ -126,7 +126,7 @@ class Feed:
                 index=json.loads(self.fetch(f'https://api.github.com/repos/{self.repo}/releases?per_page=30',2097152,4))
                 tags=[r['tag_name'] for r in index if not r['draft'] and
                       r['prerelease']==(self.channel=='beta') and
-                      re.fullmatch(r'v\d+\.\d+\.\d+(?:-beta\.\d+(?:\.\d+)?)?',r['tag_name'])]
+                      re.fullmatch(r'v\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+(?:\.\d+)?)?',r['tag_name'])]
                 if not tags:
                     return
                 tag=tags[0]

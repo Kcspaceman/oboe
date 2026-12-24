@@ -12,6 +12,8 @@ Open the morning news, follow a link or look something up on Wikipedia. Oboe fit
 
 Oboe gives the words a head start. Photos load as you reach them, scaled to the screen in 16 shades of gray. Headings, captions, lists and links help you find your way around a page. At the end of a long section, press Page Down to keep reading.
 
+Looking for another section of a site? When Oboe finds the main navigation, **Site menu** stays within reach as you read. Tap it to jump to another section without scrolling back to the top.
+
 Tap a link with the pen. Write a search term in a field. Add a bookmark or leave an ink mark beside a passage. Hold either history arrow to jump back several pages. When a page is still in the cache, Oboe can bring it back without downloading the text again.
 
 ## Pen or keyboard, light or dark
@@ -44,7 +46,7 @@ The Newton can open plain HTTP pages, submit simple searches and display small G
 
 **Why use a trusted home network?** The connection between the Newton and the helper is unencrypted. Anyone who can reach the helper can use it. When you open an HTTPS address, the helper automatically encrypts its connection to that site. Plain HTTP stays unencrypted.
 
-**Should I delete Oboe before updating?** No. Close Oboe and install the update from In Box. Read the [known issues](SUPPORT.md) before upgrading.
+**Can I update from In Box?** Check for Updates saves the package there. If Put Away reports that Oboe is already on Internal, keep your installed copy. Deleting Oboe can crash an MP2100. See [known issues](SUPPORT.md).
 
 [More questions](https://kcspaceman.github.io/oboe/faq.html) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 

@@ -138,7 +138,7 @@ OboeUpdates := {
         self.savedItem:=OboePackages:Save(response.body,"Oboe-"&chosen.version&".pkg");
         if not savedItem then OboeWire:Fail("In Box did not accept the update");
         response.body:=nil; completed.body:=nil;
-        self:Message("saved","Saved to In Box. Close Oboe and install from In Box. No need to delete Oboe first.");
+        self:Message("saved","Saved to In Box. Put Away cannot replace Oboe on Internal. Keep your installed copy.");
       end onexception |evt| do begin
         local detail:="Check free space and old packages in In Box.";
         if IsString(CurrentException().message) then detail:=CurrentException().message;
