@@ -11,7 +11,7 @@ Oboe Helper runs on a computer on the same trusted network as your Newton. It re
 
 Double-click the green O in the notification area to reopen the dashboard. Right-click it to start at sign-in, enable page previews or quit. Closing the dashboard leaves the helper running. Enabling previews installs Chromium and restarts the helper. Finish transfers first.
 
-Keep the same folder when possible. Moving the listener can prompt Windows to ask again. Don't forward the port to the internet. Anyone with network access to the helper can use it. The link to the Newton is unencrypted.
+Keep the same folder when possible. Moving the listener can prompt Windows to ask again. Run the helper only on a trusted network, such as your home network. Anyone who can reach the helper can use it, so keep port forwarding off. The Newton connection is unencrypted. For HTTPS addresses, the helper automatically encrypts the connection from your computer to the website.
 
 ## Connection problems
 

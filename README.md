@@ -1,18 +1,24 @@
 # Oboe
 
-**Today's web, made to read on a Newton.**
+**Today's web on your Newton.**
 
 Open the morning news, follow a link or look something up on Wikipedia. Oboe fits the story to your MessagePad, with room for headlines, photographs and a note in your own handwriting.
 
-[Get Oboe](https://github.com/Kcspaceman/oboe/releases) · [Set up your Newton](https://kcspaceman.github.io/oboe/setup.html) · [Watch Oboe open MacRumors](docs/demo.gif)
+[Get Oboe](https://github.com/Kcspaceman/oboe/releases) · [Set up your Newton](https://kcspaceman.github.io/oboe/setup.html)
 
-![Oboe Home](docs/home.png) ![Reading on a Newton](docs/reading.png)
+![Oboe Home](docs/home.png) [![Watch Oboe open MacRumors](docs/demo.gif)](docs/demo.gif)
 
 ## 📖 Start reading while the pictures arrive
 
 Oboe gives the words a head start. Photos load as you reach them, scaled to the screen in 16 shades of gray. Headings, captions, lists and links help you find your way around a page. At the end of a long section, press Page Down to keep reading.
 
 Tap a link with the pen. Write a search term in a field. Add a bookmark or leave an ink mark beside a passage. Hold either history arrow to jump back several pages. When a page is still in the cache, Oboe can bring it back without downloading the text again.
+
+## Pen or keyboard, light or dark
+
+With a Newton Keyboard, press Tab to move between links and Return to open one. Use the left and right arrows for Back and Forward, Command-L for an address and Command-B for Bookmarks.
+
+Oboe remembers whether you were reading with the backlight on. If it times out while a page loads, the light comes back when the page is ready. For longer battery life, open **Preferences → Display & input** and choose **Turn off backlight while loading**. Oboe switches the light off while you wait and restores it when you can read again.
 
 ## Two ways to browse
 
@@ -26,7 +32,7 @@ The Newton can open plain HTTP pages, submit simple searches and display small G
 
 ## Get started
 
-1. Back up the Newton. Install NIE, your network card driver and NHttpLib 3.5. Check your connection in Internet Setup.
+1. Install NIE, your network card driver and NHttpLib 3.5. Check your connection in Internet Setup.
 2. Transfer [Oboe.pkg](https://github.com/Kcspaceman/oboe/releases) with your Newton package installer. Open Oboe in Extras and tap **The first website** to try direct HTTP.
 3. For HTTPS, extract **Oboe-helper-Windows.zip** and open **Oboe Helper.exe**. On the Newton, open Preferences and tap **Find Helper**. Choose the address shown on your computer, then try Wikipedia.
 
@@ -36,7 +42,7 @@ The Newton can open plain HTTP pages, submit simple searches and display small G
 
 **Can I see the original page?** Enable previews in the Windows tray menu, tap the page title and choose **Page preview**. Some sites block access or require interactive scripts.
 
-**Can I sign in?** Stick to public reading. Even with HTTPS upstream, the connection from the Newton to your computer is unencrypted.
+**Why use a trusted home network?** The connection between the Newton and the helper is unencrypted. Anyone who can reach the helper can use it. When you open an HTTPS address, the helper automatically encrypts its connection to that site. Plain HTTP stays unencrypted.
 
 **Should I delete Oboe before updating?** No. Close Oboe and install the update from In Box. Read the [known issues](SUPPORT.md) before upgrading.
 
@@ -46,7 +52,7 @@ The Newton can open plain HTTP pages, submit simple searches and display small G
 
 The author has been a hobbyist programmer for 20 years. The idea behind Oboe was simple. Could a MessagePad still be a pleasant place to read today's web, using the pen, the screen and the software it already had?
 
-Over roughly three months, the author guided the design and tested Oboe on a real MP2100. Sol 6.1, Sol 6.2 and Astra 6.3 wrote most of the code and helped develop, debug and test the reader and helper.
+The first Oboe prototypes date to April 2026. The author guided the design and tested Oboe on a real MP2100. Sol 6.1, Sol 6.2 and Astra 6.3 wrote most of the code and helped develop, debug and test the reader and helper.
 
 Development used [Codex](https://openai.com/codex/), the [tntk](https://github.com/ekoeppen/tntk) NewtonScript compiler and [Einstein](https://github.com/pguyot/Einstein) for repeatable tests and screenshots. Pillow prepares images. Playwright and Chromium render optional previews.
 

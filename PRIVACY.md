@@ -8,7 +8,7 @@ When you first open Oboe in Auto mode without a helper address, it sends a short
 
 ## Who sees a page request?
 
-Direct HTTP sends the address and content across the network in clear text. With Oboe Helper, your computer receives the address and search terms and requests the page for you. HTTPS protects the connection from the computer to the website. The link between the Newton and computer remains unencrypted.
+Direct HTTP sends the address and content across the network in clear text. With Oboe Helper, your computer receives the address and search terms and requests the page for you. For HTTPS addresses, the helper automatically encrypts its connection to the website. The link between the Newton and the helper remains unencrypted. Run the helper only on a trusted network, such as your home network, because anyone who can reach it can use it.
 
 A preview can load third-party resources in Chromium. The helper dashboard shows recent client addresses, versions and request counts. Quit the helper to discard its in-memory reading sessions. Review diagnostics before sharing them.
 
