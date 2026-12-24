@@ -659,7 +659,7 @@ def main() -> int:
         except OSError as error:
             print("LAN discovery unavailable: "+str(error)+"; HTTP still works.", flush=True)
     print("Oboe helper "+VERSION, flush=True)
-    print("Update channel: "+(feed.channel if feed else "private"), flush=True)
+    print("Update channel: "+(feed.channel if feed else "local package"), flush=True)
     addresses = local_addresses() if args.bind == "0.0.0.0" else [args.bind]
     for address in addresses:
         print("Newton helper address: http://"+address+":"+str(server.server_port), flush=True)

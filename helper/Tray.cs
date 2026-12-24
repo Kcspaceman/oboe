@@ -6,6 +6,8 @@ using System.Net;
 using System.Windows.Forms;
 using System.Threading;
 
+[assembly: System.Reflection.AssemblyTitle("Oboe Helper")]
+[assembly: System.Reflection.AssemblyProduct("Oboe Helper")]
 class Tray : ApplicationContext {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     readonly string startup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Oboe Helper.lnk");
@@ -111,17 +113,16 @@ class Tray : ApplicationContext {
         } catch { MessageBox.Show("Could not change your Startup shortcut.", "Oboe Helper"); }
         login.Checked = File.Exists(startup);
     }
-    Process Run(string args) {
-        var info = new ProcessStartInfo(Path.Combine(root,@"runtime\python.exe"), "-B -u " + args) {
+    Process Run(string args, bool server = false) {
+        var info = new ProcessStartInfo(Path.Combine(root,server ? @"runtime\Oboe Helper.exe" : @"runtime\python.exe"), server ? args : "-B -u " + args) {
             WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
         string browsers = Path.Combine(root,"browsers");
         string shared = Path.Combine(root,"previous-browsers.txt");
-        if (!Directory.Exists(browsers) && File.Exists(shared) && args.Contains("serve_oboe_helper.py"))
+        if (!Directory.Exists(browsers) && File.Exists(shared) && server)
             browsers = File.ReadAllText(shared);
         info.EnvironmentVariables["PLAYWRIGHT_BROWSERS_PATH"] = browsers;
-        bool server = args.Contains("serve_oboe_helper.py");
         if (server) info.EnvironmentVariables["OBOE_TRAY_UPGRADE"]=switchKey;
         var p = Process.Start(info);
         if (server) p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
@@ -135,7 +136,7 @@ class Tray : ApplicationContext {
     void Start() {
         bool enabled = File.Exists(Marker);
         preview.Text = enabled ? "Disable previews" : "Enable previews…";
-        service = Run(@"tooling\scripts\serve_oboe_helper.py --watch-stdin --bind 0.0.0.0 --port " + port + (enabled ? " --preview" : ""));
+        service = Run(port.ToString() + (enabled ? " --preview" : ""), true);
         deadline = DateTime.UtcNow.AddSeconds(25);
         ready = false;
     }

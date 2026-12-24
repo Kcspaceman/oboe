@@ -13,7 +13,7 @@ def package(updates_dir=None):
              'export_newton_wire.py','oboe_limits.py','oboe_updates.py','release_feed.py','network_policy.py','helper_state.py','helper_discovery.py','helper_user_agent.py',
              'browser_reader.py','browser_reader_worker.py','preview_renderer.py','preview_worker.py','reader_document.py','helper_images.py','helper_dashboard.html']
     files = [ROOT/'tooling/scripts'/name for name in names]
-    files += [ROOT/'requirements-helper.txt', ROOT/'requirements-preview.txt', ROOT/'helper/Quickstart.md', ROOT/'helper/windows_launcher.py', ROOT/'Start Oboe Helper.cmd', ROOT/'Enable Oboe Previews.cmd']
+    files += [ROOT/'requirements-helper.txt', ROOT/'requirements-preview.txt', ROOT/'helper/Quickstart.md']
     files += sorted((ROOT/'helper/assets').glob('*.png'))
     destination = ROOT/'tooling/runs/Oboe-helper.zip'
     destination.parent.mkdir(parents=True, exist_ok=True)

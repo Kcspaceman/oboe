@@ -1,4 +1,4 @@
-"""Build a private x64 portable helper using the active Windows helper venv."""
+"""Build a x64 portable helper using the active Windows helper venv."""
 import hashlib
 import json
 import os
@@ -25,15 +25,18 @@ def build():
         exe = folder/"Oboe Helper.exe"
         subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
                         "/optimize+", "/out:"+str(exe), str(ROOT/"helper/Tray.cs")], check=True)
+        listener = folder/"runtime"/"Oboe Helper.exe"
+        listener.parent.mkdir()
+        subprocess.run([str(compiler), "/nologo", "/target:exe", "/platform:x64",
+                        "/optimize+", "/out:"+str(listener), str(ROOT/"helper/Server.cs")], check=True)
         oboe_updates.publish(folder, manifest, Path(manifest["package"]).read_bytes())
         source = package(folder)
         with ZipFile(source["file"]) as src, ZipFile(target, "w", ZIP_DEFLATED) as out:
             for name in src.namelist():
-                if name.endswith((".cmd", "windows_launcher.py")):
-                    continue
                 out.writestr(name, src.read(name))
             out.write(exe, "Oboe-helper/"+exe.name)
             runtime = "Oboe-helper/runtime/"
+            out.write(listener, runtime+listener.name)
             out.writestr(runtime+"python312._pth", "Lib\nDLLs\n.\nLib/site-packages\n../tooling/scripts\n")
             for name in ("LICENSE.txt","python.exe","python312.dll","python3.dll","vcruntime140.dll","vcruntime140_1.dll"):
                 out.write(base/name, runtime+name)

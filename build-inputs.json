@@ -1,9 +1,9 @@
 {
-  "version": "1.0.0-beta.17",
-  "buildID": "f35f2f29f4f4",
-  "bytes": 435904,
+  "version": "1.0.0-beta.17.1",
+  "buildID": "303dd1c19723",
+  "bytes": 435912,
   "compilerSHA256": "755ba6bddae870d5371c8ceec1d6fdd12c9bd5c8219b619180db6b4dfc96335a",
   "platformSHA256": "4885772bca81b765f756cdb8348c8a53eff19ba2ee31d464372f2649291373df",
-  "sha256": "4823180494a9f94ad173d939402968d27e72c8cdfc0281b870c5a9aab4614b52",
-  "timestampHex": "e7520240"
+  "sha256": "274a8989de25e8371be18d8bf077a209e5e2092249b9558879dde93b86f6351b",
+  "timestampHex": "e75228d5"
 }

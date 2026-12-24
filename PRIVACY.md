@@ -1,7 +1,15 @@
 # Privacy
 
-Oboe stores preferences, bookmarks and cached reading data on the Newton. Downloaded packages remain in In Box. Treat backups and shared devices accordingly.
+Oboe stores preferences, bookmarks and cached pages on the Newton. Packages you download stay in In Box until you handle them. Treat backups as browsing data.
 
-Direct HTTP exposes addresses and content on the network. The helper sees requested URLs, queries and content, and fetches resources from your computer. HTTPS protects only the upstream leg. Preview can load additional third-party resources through Chromium.
+## Who sees a page request?
 
-The dashboard shows recent client addresses, versions and request counts. Clear caches or quit the helper after use. Check diagnostics before sharing. Optional update checks contact the configured publisher. The project site has no analytics scripts. Its host and linked sites can receive ordinary web request data.
+Direct HTTP sends the address and content across the network in clear text. With Oboe Helper, your computer receives the address and search terms and requests the page for you. HTTPS protects the connection from the computer to the website. The link between the Newton and computer remains unencrypted.
+
+A preview can load third-party resources in Chromium. The helper dashboard shows recent client addresses, versions and request counts. Quit the helper to discard its in-memory reading sessions. Review diagnostics before sharing them.
+
+## Who handles updates?
+
+The Newton asks your local helper for an update. By default the helper checks a local package. With the project's signed update feed enabled, the helper contacts GitHub for releases published by Kerry Cupit (Kcspaceman) in [Kcspaceman/oboe](https://github.com/Kcspaceman/oboe/releases). GitHub receives the computer's IP address and request details. Browsing history is not part of the update request.
+
+GitHub also hosts the project website. The site adds no analytics scripts.

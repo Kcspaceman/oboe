@@ -1,9 +1,13 @@
 # Changes
 
+## 1.0.0-beta.17.1
+
+The Windows network listener now runs as Oboe Helper. The tray menu handles previews and startup without command files. The setup guide lists Newton dependencies and the demo follows a MacRumors bookmark.
+
 ## 1.0.0-beta.17
 
-First public source snapshot. Includes the reader, optional helper, setup site, illustrated demo and package verification. Public signed updates remain disabled. A deletion crash on MP2100 after downloading an update remains unresolved. Back up and avoid deleting Oboe before updating.
+Published the reader and helper source, setup site and build verification tools.
 
 ## Beta 16 series
 
-Improved cached navigation, section feedback, native retry and Page info. Added ScienceDaily and corrected CBC picture URLs in helper 0.10.3.
+Improved cached navigation, reading sections, retry and Page info. Added ScienceDaily and corrected CBC picture URLs in helper 0.10.3.

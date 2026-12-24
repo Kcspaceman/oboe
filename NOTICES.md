@@ -1,7 +1,7 @@
-# Distribution notes
+# Credits and dependencies
 
-Original project code and artwork are supplied under the repository GPLv3 license. The reed icon, welcome banner, helper illustration and synthesized Ink flourish are project assets. Screen captures demonstrate the interface in Einstein. Newton and Apple names identify compatible hardware. No affiliation is implied.
+Oboe's original code, reed icon, welcome banner, helper illustration and synthesized Ink flourish are distributed under [GPLv3](LICENSE). Newton system fonts come from the device. The demo shows a MacRumors page captured in Einstein on December 23, 2026. Article text, images and trademarks belong to their respective owners.
 
-Newton system fonts come from the device. The toolchain, platform data, ROM, emulator and browser binaries are excluded. Obtain them separately under their respective terms.
+Oboe builds on Newton Internet Enabler and NHttpLib 3.5. IC/VC handles installation from In Box. The compiler, platform files, ROM and emulator are separate downloads.
 
-Python and third-party packages are external dependencies. The helper uses Pillow and cryptography. Optional browser support uses Playwright and greenlet. The Windows packager also collects the Python runtime, cffi, pycparser, pyee, typing_extensions and native runtime dependencies. Review each installed distribution's license and bundled native notices before shipping a runtime. This source snapshot does not redistribute them.
+The Python helper uses Pillow for images and cryptography for release verification. Optional snapshots use Playwright, greenlet and Chromium. The Windows build also uses CPython, cffi, pycparser, pyee, typing_extensions and native runtime libraries. Their own licenses apply. See the runtime license file and installed package metadata for notices.

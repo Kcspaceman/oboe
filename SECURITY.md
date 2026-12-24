@@ -1,5 +1,7 @@
 # Security
 
-Use a trusted private network. Anyone who can reach the helper port can request pages. Avoid port forwarding, public Wi-Fi and broad intranet exceptions. Do not enter passwords. Install packages only from trusted sources. A checksum verifies the file against an independently trusted reference.
+Use Oboe for public reading. Anyone who can reach the helper port can use it. Keep it on a trusted private network, avoid port forwarding and keep intranet exceptions narrow. Never enter passwords or payment details.
 
-For sensitive reports use GitHub private vulnerability reporting if available. Otherwise open an issue requesting a private contact without including details or credentials. No signing key or public update channel comes with this source.
+Install Newton packages only from sources you trust. Compare downloads with checksums obtained from a trusted source.
+
+For a suspected vulnerability use GitHub's private reporting option when available. Otherwise open an issue asking for a private contact. Keep sensitive details and credentials out of public issues.
