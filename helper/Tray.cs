@@ -21,6 +21,7 @@ class Tray : ApplicationContext {
     bool ready, open;
     volatile bool quit;
     volatile string next;
+    string notice;
     bool trial;
     readonly string switchKey = Guid.NewGuid().ToString("N");
     DateTime deadline;
@@ -72,6 +73,7 @@ class Tray : ApplicationContext {
             DestroyIcon(handle);
         }
         icon.Text = "Oboe Helper";
+        icon.BalloonTipClicked += delegate { Dashboard(); };
         icon.DoubleClick += delegate { Dashboard(); };
         Start();
         icon.Visible = true;
@@ -126,6 +128,9 @@ class Tray : ApplicationContext {
         if (server) info.EnvironmentVariables["OBOE_TRAY_UPGRADE"]=switchKey;
         var p = Process.Start(info);
         if (server) p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+            string prefix = "OBOE_NOTICE_"+switchKey+" ";
+            if (e.Data != null && e.Data.StartsWith(prefix, StringComparison.Ordinal))
+                Interlocked.Exchange(ref notice, e.Data.Substring(prefix.Length));
             if (e.Data != null && e.Data.StartsWith("OBOE_SWITCH_"+switchKey+" ")) next = e.Data;
         };
         p.BeginOutputReadLine();
@@ -223,6 +228,11 @@ class Tray : ApplicationContext {
             if (service.HasExited || (!ready && DateTime.UtcNow > deadline))
                 throw new Exception("Cannot start Oboe Helper. Check that the ZIP is fully extracted and port " + port + " is free.");
             if (!ready && Healthy()) { ready = true; trial = false; if (open) Dashboard(); }
+            if (ready) {
+                string message = Interlocked.Exchange(ref notice, null);
+                if (!String.IsNullOrEmpty(message))
+                    icon.ShowBalloonTip(10000, "Updates available", message + ". Click to review in Oboe Helper.", ToolTipIcon.Info);
+            }
             if (installer != null && installer.HasExited) {
                 bool ok = installer.ExitCode == 0;
                 installer.Dispose();

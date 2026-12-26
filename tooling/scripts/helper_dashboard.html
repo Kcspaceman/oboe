@@ -61,8 +61,9 @@ footer{padding-top:20px}
 <div class="row">Newton app <b id="version">–</b></div>
 <div class="row"><span id="channel">Updates</span> <button id="check">Check for updates</button></div>
 <p id="release" role="status"></p>
-<div id="publicFeed" hidden>
-<label><input id="daily" type="checkbox"> Check daily</label>
+<div id="publicFeed">
+<label><input id="automatic" type="checkbox"> Check every three days</label>
+<p id="alertHint"></p>
 <p id="when"></p>
 <button hidden id="stage">Download verified helper</button>
 <p id="folder" role="status" style="overflow-wrap:anywhere"></p>
@@ -99,29 +100,36 @@ async function change(path,body){
   return data
 }
 function showFeed(r){
-  if(!r.channel||r.channel==='private')return
-  set('channel','GitHub / '+r.channel)
-  el('publicFeed').hidden=false
-  el('daily').checked=r.daily
-  set('when',r.last?'Last attempt '+new Date(r.last*1000).toLocaleString():'No check this session')
-  el('stage').hidden=!r.upgrade
+  const local=r.channel==='private'
+  set('channel',local?'Local updates':'GitHub / '+r.channel)
+  el('automatic').checked=r.automatic
+  set('alertHint',r.tray?'Windows shows a tray alert for new versions. You decide when to install.':'Check here for results. You decide when to install.')
+  set('when',r.last?'Last attempt '+new Date(r.last*1000).toLocaleString():'No checks yet')
+  el('stage').hidden=local||!r.upgrade
   el('stage').dataset.tag=r.tag||''
   if(r.tray!==undefined)el('stage').dataset.tray=String(r.tray)
   el('stage').dataset.version=r.helper||''
-  if(r.upgrade)set('stage',(el('stage').dataset.tray==='true'?'Update and restart helper ':'Download helper ')+r.helper+' ('+Math.ceil(r.helperBytes/1048576)+' MiB)')
-  set('release',r.version?'Oboe '+r.version+' / '+Math.ceil(r.bytes/1024)+' KiB. '+r.notes+(r.status==='helper'?' Upgrade the helper first.':''):
-    r.status==='unchecked'?'Ready to check.':'Could not verify a current release. Try again later.')
+  if(!local&&r.upgrade)set('stage',(el('stage').dataset.tray==='true'?'Update and restart helper ':'Download helper ')+r.helper+' ('+Math.ceil(r.helperBytes/1048576)+' MiB)')
+  const hint=local&&r.upgrade?'Oboe Helper '+r.helper+' is available in your update folder. ':''
+  set('release',hint+(r.version?'Oboe '+r.version+' / '+Math.ceil(r.bytes/1024)+' KiB. '+r.notes+(r.status==='helper'?' Upgrade the helper first.':''):
+    r.status==='unchecked'?'Ready to check.':r.status==='unconfigured'?'No package configured.':'Could not verify a current release. Try again later.'))
 }
-get('feed').then(showFeed).catch(()=>{})
-el('daily').onchange=async e=>{
-  try{showFeed(await change('daily',{enabled:e.target.checked}))}
+function refreshFeed(){
+  if(!el('check').disabled&&!el('stage').disabled)
+    get('feed').then(showFeed).catch(()=>{})
+}
+refreshFeed()
+setInterval(refreshFeed,30000)
+el('automatic').onchange=async e=>{
+  try{showFeed(await change('automatic',{enabled:e.target.checked}))}
   catch{e.target.checked=!e.target.checked;set('when','Could not save this setting.')}
 }
 el('stage').onclick=async e=>{
   const b=e.currentTarget
+  if(!confirm(b.dataset.tray==='true'?'Install Oboe Helper '+b.dataset.version+' and restart it now? Reading sections will close.':'Download and unpack Oboe Helper '+b.dataset.version+' now?'))return
   b.disabled=true
   set('folder','Verifying helper...')
-  try{const r=await change('stage',{tag:b.dataset.tag,restart:b.dataset.tray==='true'})
+  try{const r=await change('stage',{tag:b.dataset.tag,approved:true,restart:b.dataset.tray==='true'})
     if(r.restarting){
       set('folder','Restarting and checking the new helper...')
       for(let i=0;i<45;i++){

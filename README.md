@@ -29,7 +29,7 @@ The Newton can open plain HTTP pages, submit simple searches and display small G
 ## What you'll need
 
 - A MessagePad 2100 with Newton OS 2.1 and 4 MiB RAM, a working network connection, Newton Internet Enabler (NIE) and NHttpLib 3.5. Einstein works with the same Newton software.
-- IC/VC if you want to install downloaded packages with **Put Away** in In Box.
+- NTox and IC/VC if you want to install downloaded packages with **Put Away** in In Box.
 - For HTTPS, a computer on the same trusted network. The portable helper runs on 64-bit Windows. The [source version](helper/Quickstart.md) uses Python 3.12.
 
 ## Get started
@@ -46,9 +46,9 @@ The Newton can open plain HTTP pages, submit simple searches and display small G
 
 **Why use a trusted home network?** The connection between the Newton and the helper is unencrypted. Anyone who can reach the helper can use it. When you open an HTTPS address, the helper automatically encrypts its connection to that site. Plain HTTP stays unencrypted.
 
-**How do I check for updates?** On the Newton, use **Check for Updates** to compare your copy of Oboe with the package on your helper. On the computer, open the helper dashboard and choose **Check for updates**. A signed GitHub feed also offers helper upgrades and optional daily checks. Results appear in the dashboard. There are no automatic tray alerts.
+**How do I check for updates?** On the Newton, use **Check for Updates** to compare your copy of Oboe with the package on your helper. On the computer, open the helper dashboard and choose **Check for updates**. Turn on **Check every three days** for Windows tray alerts about Oboe and Oboe Helper. Click an alert to review the available versions. You choose when to install. A local folder only reports what it contains. A signed GitHub feed can also install verified helper upgrades after confirmation.
 
-**Can I update from In Box?** Check for Updates saves the package there. If Put Away reports that Oboe is already on Internal, keep your installed copy. Deleting Oboe can crash an MP2100. See [known issues](SUPPORT.md).
+**Can I update from In Box?** Choose **Download to In Box** after checking for updates. If Put Away reports that Oboe is already on Internal, keep your installed copy. Deleting Oboe can crash an MP2100. See [known issues](SUPPORT.md).
 
 [More questions](https://kcspaceman.github.io/oboe/faq.html) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 

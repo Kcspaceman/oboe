@@ -4,13 +4,14 @@ import json
 from pathlib import Path
 import zipfile
 import oboe_updates
+from helper_state import VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def package(updates_dir=None):
     names = ['serve_oboe_helper.py','fetch_document.py','reduce_fixture.py','wire_v2.py',
-             'export_newton_wire.py','oboe_limits.py','oboe_updates.py','release_feed.py','network_policy.py','helper_state.py','helper_discovery.py','helper_user_agent.py',
+             'export_newton_wire.py','oboe_limits.py','oboe_updates.py','update_alerts.py','release_feed.py','network_policy.py','helper_state.py','helper_discovery.py','helper_user_agent.py',
              'browser_reader.py','browser_reader_worker.py','preview_renderer.py','preview_worker.py','reader_document.py','helper_images.py','helper_dashboard.html']
     files = [ROOT/'tooling/scripts'/name for name in names]
     files += [ROOT/'requirements-helper.txt', ROOT/'requirements-preview.txt', ROOT/'helper/Quickstart.md']
@@ -27,13 +28,16 @@ def package(updates_dir=None):
         release_files = {oboe_updates.LATEST:manifest, stem+'.json':manifest,
                          stem+'.pkg':oboe_updates.verified_package(updates_dir, record)}
     with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as archive:
+        notices = ROOT if (ROOT/'NOTICES.md').is_file() else ROOT/'docs/public'
+        for name in ('LICENSE','NOTICES.md'):
+            archive.write(notices/name, 'Oboe-helper/'+name)
         for path in files:
             archive.write(path, 'Oboe-helper/'+('README.md' if path.name=='Quickstart.md' else path.relative_to(ROOT).as_posix()))
         for name, body in release_files.items():
             archive.writestr('Oboe-helper/releases/'+name, body)
-    report = dict(file=str(destination), bytes=destination.stat().st_size,
+    report = dict(version=VERSION,file=str(destination), bytes=destination.stat().st_size,
                   sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),
-                  files=['README.md' if p.name=='Quickstart.md' else p.relative_to(ROOT).as_posix() for p in files]+['releases/'+name for name in release_files])
+                  files=['LICENSE','NOTICES.md']+['README.md' if p.name=='Quickstart.md' else p.relative_to(ROOT).as_posix() for p in files]+['releases/'+name for name in release_files])
     destination.with_suffix('.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report))
     return report

@@ -2,7 +2,7 @@
 
 ## Removing Oboe can crash a MessagePad 2100
 
-This has happened more than once on hardware, including just after closing Oboe following an update download. The cause is still unknown. Emulator tests have not reproduced the crash.
+This has happened more than once on hardware, including just after closing Oboe following an update download. The next tap may play a sound while the screen draws incorrectly, followed by a freeze or a restart on wake. The cause is still unknown. Emulator tests have not reproduced the crash.
 
 **Keep your installed copy.** Check for Updates downloads a package to In Box. On an MP2100 with Oboe already on Internal, Put Away can refuse the second copy. The download leaves the running version unchanged. In **In Box → i → IC/VC Prefs → Packages**, the **Old package** setting controls replacement. **Keep** protects the installed package. **Delete automatically** allows IC/VC to remove it before installing another copy. This setting applies to other packages too. Leave it on **Keep** while we investigate the MP2100 crash. See [IC/VC package import](https://40hz.org/Pages/newton/packages/icvc/).
 

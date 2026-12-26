@@ -14,7 +14,7 @@ def public_url(value, depth=0):
         return urlunsplit((p.scheme,host,p.path,query,''))
     except ValueError: return '[invalid URL]'
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 
 
 class HelperState:

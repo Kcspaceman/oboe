@@ -16,4 +16,6 @@ A preview can load third-party resources in Chromium. The helper dashboard shows
 
 The Newton asks your local helper for an update. By default the helper checks a local package. With the project's signed update feed enabled, the helper contacts GitHub for releases published by Kcspaceman in [Kcspaceman/oboe](https://github.com/Kcspaceman/oboe/releases). GitHub receives the computer's IP address and request details. Browsing history is not part of the update request.
 
+Automatic checks are off by default. If you enable them, the helper checks every three days while running. It saves your choice, the last check time and the versions already announced in the helper folder. The Windows tray can show version numbers in a notification.
+
 GitHub also hosts the project website. The site adds no analytics scripts.

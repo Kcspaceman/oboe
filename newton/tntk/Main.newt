@@ -66,15 +66,6 @@ OboeReadingTextLayer := {
             else self:DrawLine(run[0],run[1],run[2],run[3],run[4],run[5]);
         end;
       end};
-// MP2100 ROM's root idle callback owns the backOff timeout. Observe that
-// callback only during a load so a manual off is not mistaken for a timeout.
-OboeObserveLightIdle := func() begin
-  local root:=GetRoot(); local app:=root.|Oboe:LightOwner|;
-  local before:=BackLightStatus();
-  local next:=root:|Oboe:PriorIdle|();
-  if app and before and not BackLightStatus() then app:LightTimedOut();
-  next;
-end;
 // A downward folder tab: native popup tracking with a custom, inverted tab face.
 OboeSiteTab := {
   _proto:protoPopupButton,viewFont:ROM_fontSystem10Bold,
@@ -109,7 +100,7 @@ mainView := {
   title:kAppLabel, buildID:kBuildID, diagnostics:OboeDiagnostics, previewPrototype:OboePreview, preview:nil,
   browserPrototype:OboeBrowser, transportPrototype:OboeTransport, layoutPrototype:OboeLayout, bookmarksPrototype:OboeBookmarks, bookmarks:nil, ink:nil, inkView:nil, inkTargets:nil, controller:nil, fieldViews:nil,
   memory:OboeMemory,metrics:nil,addressSlip:nil,informationSlip:nil,updates:nil,benchmark:nil,usage:nil,usageDirty:0,countedImage:-1,
-  restoreLight:nil,lightExpired:nil,focusSerial:0,appClosed:nil,siteMenuView:nil,pinnedMenuID:nil,linkTemplates:nil,linkViews:nil,
+  watchingLight:nil,restoreLight:nil,lightExpired:nil,focusSerial:0,appClosed:nil,siteMenuView:nil,pinnedMenuID:nil,linkTemplates:nil,linkViews:nil,
   keyLink:nil,reading:nil,figures:nil,
   RefreshArrows:func() begin
     foreach button in nav:ChildViewFrames() do if button.direction<>nil then begin
@@ -322,28 +313,29 @@ mainView := {
     try begin
       if not BackLightStatus() then return nil;
       if bookmarks:Setting('backlightSaver) then begin self.restoreLight:=true; BackLight(nil); return nil; end;
-      local root:=GetRoot(); local seconds:=GetUserConfig('backOff);
-      if IsInteger(seconds) and seconds>0 and root.viewIdleScript and not root.|Oboe:PriorIdle| then begin
-        root.|Oboe:PriorIdle|:=root.viewIdleScript; root.|Oboe:LightOwner|:=self;
-        root.viewIdleScript:=OboeObserveLightIdle;
+      local seconds:=GetUserConfig('backOff);
+      if IsInteger(seconds) and seconds>0 then begin
+        self.watchingLight:=true;
+        OboeTimers:Arm(self,'lightTimer,'SampleLight,nil,500);
       end;
     end onexception |evt| do self:StopLightWatch();
   end,
-  LightTimedOut:func() begin
-    local seconds:=GetUserConfig('backOff);
-    if IsInteger(seconds) and seconds>0 and GetRoot():EventPause(nil)>=seconds then self.lightExpired:=true;
+  // Never replace the system idle script. Another extension could retain
+  // a callback into this package after the user removes it.
+  SampleLight:func() begin
+    if not watchingLight or appClosed then return nil;
+    try begin
+      if BackLightStatus() then OboeTimers:Arm(self,'lightTimer,'SampleLight,nil,500)
+      else begin
+        self.watchingLight:=nil;
+        local seconds:=GetUserConfig('backOff);
+        if IsInteger(seconds) and seconds>0 and GetRoot():EventPause(nil)>=seconds then self.lightExpired:=true;
+      end;
+    end onexception |evt| do self:StopLightWatch();
   end,
   StopLightWatch:func() begin
-    local root:=GetRoot();
-    if root.|Oboe:LightOwner|=self then begin
-      if root.viewIdleScript=OboeObserveLightIdle then begin
-        root.viewIdleScript:=root.|Oboe:PriorIdle|;
-        root.|Oboe:PriorIdle|:=nil;
-      end;
-      // An intervening wrapper may still delegate to ours.
-      root.|Oboe:LightOwner|:=nil;
-    end;
-    self.lightExpired:=nil;
+    self.watchingLight:=nil; self.lightExpired:=nil;
+    OboeTimers:Cancel(self,'lightTimer);
   end,
   RestoreBacklight:func() begin
     local wake:=restoreLight; self.restoreLight:=nil;

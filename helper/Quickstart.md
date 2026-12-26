@@ -1,5 +1,7 @@
 # Oboe Helper
 
+Open the dashboard to check for updates. Choose **Check every three days** for automatic checks while the helper is running. Windows tray alerts open the dashboard for review. Helper installation requires confirmation. On the Newton, use **Check for Updates** to request a download to In Box. Check the known issues before replacing an installed copy.
+
 Oboe Helper runs on a computer on the same trusted network as your Newton. It retrieves HTTPS pages, prepares pictures and splits long articles into reading sections. Direct HTTP works without it.
 
 ## Windows x64

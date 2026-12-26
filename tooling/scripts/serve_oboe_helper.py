@@ -25,6 +25,7 @@ import oboe_limits as limits
 import oboe_updates
 import network_policy
 from release_feed import Feed, CONFIG
+from update_alerts import Alerts
 from oboe_limits import HELPER_IMAGE_BYTES, IMAGE_WIDTH, IMAGE_HEIGHT
 from urllib.parse import quote
 from reduce_fixture import reduce_html_file
@@ -88,7 +89,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def make_handler(root: Path, base_url: str, state=None, renderer=None, chat=None, updates_dir=None, development=False, feed=None) -> type[BaseHTTPRequestHandler]:
+def make_handler(root: Path, base_url: str, state=None, renderer=None, chat=None, updates_dir=None, development=False, feed=None, home=None) -> type[BaseHTTPRequestHandler]:
     state = state or HelperState()
     renderer = renderer or PreviewRenderer()
     fetch_slots = threading.BoundedSemaphore(6)
@@ -98,12 +99,17 @@ def make_handler(root: Path, base_url: str, state=None, renderer=None, chat=None
     switching = threading.Event()
     switch_key = os.environ.pop("OBOE_TRAY_UPGRADE","")
     tray = bool(re.fullmatch("[0-9a-f]{32}",switch_key))
+    def notify(message):
+        print('OBOE_NOTICE_'+switch_key+' '+message,flush=True)
+    alerts = Alerts(home,updates_dir,feed,lambda:state.snapshot()['newtonClients'],
+                    notify if tray else None) if home else None
     image_selection = ImageSelection()
     image_jobs = ImageJobs(image_selection)
     if development and chat is None:
         from chatgpt_session import ChatGPTSession
         chat = ChatGPTSession()
     class OboeHelperHandler(BaseHTTPRequestHandler):
+        scheduler = alerts
         metrics = state
         preview_renderer = renderer
         chat_session = chat
@@ -168,12 +174,9 @@ def make_handler(root: Path, base_url: str, state=None, renderer=None, chat=None
                             state.newtons.clear()
                             state.recent.clear()
                         return self.write_json(200,dict(cleared=True))
-                    if feed and self.path=='/api/daily' and type(data['enabled']) is bool:
-                        marker=feed.root/'daily.enabled'
-                        if data['enabled']: marker.touch()
-                        else: marker.unlink(missing_ok=True)
-                        return self.write_json(200,feed.info())
-                    if feed and self.path=='/api/stage':
+                    if alerts and self.path=='/api/automatic' and type(data['enabled']) is bool:
+                        return self.write_json(200,alerts.set_enabled(data['enabled']))
+                    if feed and self.path=='/api/stage' and data.get('approved') is True:
                         if switching.is_set() or not staging.acquire(blocking=False):
                             return self.write_json(409,dict(error='Already preparing an update'))
                         try:
@@ -232,7 +235,7 @@ def make_handler(root: Path, base_url: str, state=None, renderer=None, chat=None
             parsed = urlparse(self.path)
             if "Oboe/" in agent:
                 version = parse_qs(parsed.query).get("clientVersion", [""])[0]
-                if not re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}(-beta\.\d{1,4}(\.\d{1,3})?)?", version):
+                if not re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}(-(?:beta|rc)\.\d{1,4}(\.\d{1,3})?)?", version):
                     version = ""
                 if state.newton_contact(self.client_address[0], version):
                     print("Newton contact confirmed", flush=True)
@@ -318,6 +321,8 @@ def make_handler(root: Path, base_url: str, state=None, renderer=None, chat=None
                 report.update(previews=renderer.available, newtonSeen=bool(snapshot["newtonClients"]))
                 self.write_json(200, report)
                 return
+            if alerts and parsed.path in ("/api/feed","/api/release"):
+                return self.write_json(200,alerts.check() if parsed.path=="/api/release" else alerts.info())
             if parsed.path == "/api/feed":
                 return self.write_json(200,dict(feed.info(),tray=tray) if feed else dict(channel='private'))
             if parsed.path == "/api/release":
@@ -647,10 +652,10 @@ def main() -> int:
     feed = None
     if (home/CONFIG).is_file() and (updates_dir is None or updates_dir==home/'releases'):
         feed = Feed(home)
-        feed.schedule()
         updates_dir = None
-    handler = make_handler(root, args.base_url, renderer=PreviewRenderer(args.preview), updates_dir=updates_dir, development=args.development, feed=feed)
+    handler = make_handler(root, args.base_url, renderer=PreviewRenderer(args.preview), updates_dir=updates_dir, development=args.development, feed=feed, home=home)
     server = ThreadingHTTPServer((args.bind, args.port), handler)
+    handler.scheduler.start()
     discovery = None
     if args.discovery_port:
         try:

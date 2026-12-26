@@ -185,7 +185,7 @@ class Feed:
 
     def info(self):
         with self.lock:
-            result=dict(channel=self.channel,status=self.status,last=self.last,daily=self.daily())
+            result=dict(channel=self.channel,status=self.status,last=self.last)
             if self.offer:
                 m=self.offer
                 name=WINDOWS if (self.root/'Oboe Helper.exe').exists() else SOURCE
@@ -193,17 +193,6 @@ class Feed:
                               upgrade=version(m['helper'])>version(VERSION),notes=m['app']['notes'],
                               version=m['app']['version'],bytes=m['app']['bytes'],tag=m['tag'])
             return result
-
-    def daily(self):
-        return (self.root/'daily.enabled').is_file()
-
-    def schedule(self):
-        def run():
-            while True:
-                if self.daily() and time.time()-self.last>=86400:
-                    self.refresh()
-                time.sleep(60)
-        threading.Thread(target=run,daemon=True).start()
 
     def stage(self, tag):
         self.refresh(True)
@@ -242,7 +231,7 @@ class Feed:
                 raise ValueError('Helper version check failed')
             (dest/"verified-releases"/self.channel).mkdir(parents=True,exist_ok=True)
             local.publish(dest/'verified-releases'/self.channel,app,data)
-            for file in (CONFIG,'daily.enabled','oboe-intranet.txt','previews.enabled'):
+            for file in (CONFIG,'update-checks.json','oboe-intranet.txt','previews.enabled'):
                 if (self.root/file).is_file():
                     shutil.copyfile(self.root/file,dest/file)
             with self.lock:

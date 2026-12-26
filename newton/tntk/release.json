@@ -1,5 +1,5 @@
 {
-  "releaseNumber": 26,
-  "version": "1.0.0-rc.1",
-  "notes": "RC1: Put Away cannot replace Oboe. Keep the installed copy. Native welcome buttons and improved product links with Helper 0.10.6."
+  "releaseNumber": 27,
+  "version": "1.0.0-rc.2",
+  "notes": "RC2: Backlight tracking stays inside Oboe. MP2100 removal remains under review. Keep your installed copy."
 }
