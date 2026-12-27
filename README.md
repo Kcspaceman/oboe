@@ -23,6 +23,13 @@ Reading an article in Oboe is much like reading a Newton Book. The text flows to
 
 ## Browsing the modern web
 
+<p align="center">
+  <a href="docs/helper-dashboard.png"><img src="docs/helper-dashboard.png" width="256" alt="Oboe Helper dashboard showing the Newton helper address, activity and update checks"></a>
+  <a href="docs/helper-tray.png"><img src="docs/helper-tray.png" width="472" alt="Oboe Helper's green O and its menu in the Windows system tray"></a>
+</p>
+
+*Double-click the green O in the Windows system tray to open the dashboard, or right-click it for the menu.*
+
 Oboe Helper handles the connection to the website and divides longer articles into sections that fit in the Newton's memory. The Newton itself lays out the text and handles the links, forms and scrolling. On pages where Oboe finds the site's navigation links, **Site menu** keeps them within reach as you read. If you'd like to see the original layout, **Page preview** displays a snapshot of the page as it appears in Chromium on the PC.
 
 With the helper, we could browse most of the modern sites we tried, although pages that rely on JavaScript can be incomplete. The Newton connects to the helper over HTTP, and the helper generally connects to the website over HTTPS.
