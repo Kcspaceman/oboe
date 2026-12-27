@@ -8,7 +8,7 @@ The Newton uses HTTP to reach the helper, which generally uses HTTPS to reach th
 
 ## Running the Windows helper
 
-On a 64-bit Windows PC, extract **Oboe-helper-Windows.zip** to a folder you can write to and open **Oboe Helper.exe** in the top folder. If Windows asks about network access, allow it on your private network.
+On a 64-bit Windows PC, extract [**Oboe-helper-Windows.zip**](https://github.com/Kcspaceman/oboe/releases/latest/download/Oboe-helper-Windows.zip) to a folder you can write to and open **Oboe Helper.exe** in the top folder. If Windows asks about network access, allow it on your private network.
 
 The dashboard opens in your web browser and shows the address to use on the Newton. Closing the dashboard leaves the helper running. Double-click the green O in the Windows tray to reopen it, or right-click the icon to enable previews, start the helper at sign-in or quit.
 
@@ -49,4 +49,4 @@ On the Newton, tap the title of a web page and choose **Page preview**. Tapping 
 
 ## Updates
 
-The Newton's **Check for updates** command asks the helper for a newer Oboe package. If one is available, you can download it to In Box. On the PC, the dashboard lets you check the configured update source yourself or select **Check every three days** for Windows tray notifications.
+The Newton's **Check for updates** command asks the helper for a newer Oboe package. If one is available, you can download it to In Box. On the PC, the dashboard lets you check the configured update source yourself or select **Check every three days** for Windows tray notifications. Follow the [GitHub release link](https://github.com/Kcspaceman/oboe/releases/latest) to download a new version yourself.

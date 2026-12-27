@@ -25,7 +25,7 @@ import oboe_limits as limits
 import oboe_updates
 import network_policy
 from release_feed import Feed, CONFIG
-from update_alerts import Alerts
+from update_alerts import Alerts, github_release
 from oboe_limits import HELPER_IMAGE_BYTES, IMAGE_WIDTH, IMAGE_HEIGHT
 from urllib.parse import quote
 from reduce_fixture import reduce_html_file
@@ -102,7 +102,7 @@ def make_handler(root: Path, base_url: str, state=None, renderer=None, chat=None
     def notify(message):
         print('OBOE_NOTICE_'+switch_key+' '+message,flush=True)
     alerts = Alerts(home,updates_dir,feed,lambda:state.snapshot()['newtonClients'],
-                    notify if tray else None) if home else None
+                    notify if tray else None, lookup=github_release) if home else None
     image_selection = ImageSelection()
     image_jobs = ImageJobs(image_selection)
     if development and chat is None:

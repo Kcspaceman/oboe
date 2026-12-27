@@ -1,5 +1,5 @@
 {
-  "releaseNumber": 27,
-  "version": "1.0.0-rc.2",
-  "notes": "RC2: Backlight tracking stays inside Oboe. MP2100 removal remains under review. Keep your installed copy."
+  "releaseNumber": 28,
+  "version": "1.0.0",
+  "notes": "Oboe 1.0 for MessagePad 2100 and Einstein. Read web pages, follow links and view pictures in 16 shades of grey."
 }

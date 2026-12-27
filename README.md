@@ -29,9 +29,9 @@ With the helper, we could browse most of the modern sites we tried, although pag
 
 ## Getting started
 
-You'll need a networked MessagePad 2100 or Einstein with 4 MiB of RAM, Newton OS 2.1, Newton Internet Enabler and [NHttpLib 3.5](https://40hz.org/Pages/newton/packages/nhttplib/). Install **Oboe.pkg** with your usual Newton package installer and open Oboe in Extras.
+You'll need a networked MessagePad 2100 or Einstein with 4 MiB of RAM, Newton OS 2.1, Newton Internet Enabler and [NHttpLib 3.5](https://40hz.org/Pages/newton/packages/nhttplib/). Install [**Oboe.pkg**](https://github.com/Kcspaceman/oboe/releases/latest/download/Oboe.pkg) with your usual Newton package installer and open Oboe in Extras.
 
-The [setup guide](https://kcspaceman.github.io/oboe/setup.html) covers connecting Oboe to the Windows helper and installing packages from In Box. You can also [run the helper with Python](helper/Quickstart.md).
+The [setup guide](https://kcspaceman.github.io/oboe/setup.html) covers connecting Oboe to the [Windows helper](https://github.com/Kcspaceman/oboe/releases/latest/download/Oboe-helper-Windows.zip) and installing packages from In Box. You can also [run the helper with Python](helper/Quickstart.md).
 
 ## About Oboe
 

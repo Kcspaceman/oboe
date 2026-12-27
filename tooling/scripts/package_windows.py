@@ -1,4 +1,4 @@
-"""Build a x64 portable helper using the active Windows helper venv."""
+"""Build the portable helper with the official embedded CPython and clean wheels."""
 import hashlib
 import json
 import os
@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from urllib.request import urlopen
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import oboe_updates
@@ -13,16 +14,40 @@ from helper_state import VERSION
 from package_helper import package, ROOT
 
 
+PYTHON_ZIP = "python-3.14.11-embed-amd64.zip"
+PYTHON_SHA = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
+
+
+def distribution():
+    archive = ROOT/"tooling/runs"/PYTHON_ZIP
+    archive.parent.mkdir(parents=True,exist_ok=True)
+    if not archive.is_file():
+        with urlopen("https://www.python.org/ftp/python/3.14.11/"+PYTHON_ZIP,timeout=90) as response:
+            data = response.read(16*1024*1024)
+        if hashlib.sha256(data).hexdigest()!=PYTHON_SHA:
+            raise ValueError("Unexpected Python distribution")
+        oboe_updates.atomic_write(archive,data)
+    if hashlib.sha256(archive.read_bytes()).hexdigest()!=PYTHON_SHA:
+        raise ValueError("Unexpected Python distribution")
+    return archive
+
+
 def build():
-    if sys.platform != "win32" or sys.maxsize < 2**32 or sys.version_info[:2] != (3, 12):
-        raise RuntimeError("Build with the Windows x64 Python 3.12 helper environment")
-    base = Path(sys.base_prefix)
-    site = Path(sys.prefix)/"Lib/site-packages"
+    if sys.platform!="win32" or sys.maxsize<2**32 or sys.version_info<(3,11):
+        raise RuntimeError("Build on Windows x64 with Python 3.11 or later")
+    embedded = distribution()
     compiler = Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     target = ROOT/"tooling/runs/Oboe-helper-Windows.zip"
     manifest = json.loads((ROOT/"newton/tntk/generated/manifest.json").read_text())
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
+        site = folder/"site-packages"
+        subprocess.run([sys.executable,"-m","pip","install","--isolated","--disable-pip-version-check",
+                        "--only-binary=:all:","--no-compile","--target",str(site),
+                        "--platform","win_amd64","--python-version","3.14","--implementation","cp",
+                        "--abi","cp314","--abi","abi3","--index-url","https://pypi.org/simple",
+                        "-r",str(ROOT/"requirements-preview.txt"),"cffi==2.1.1","pycparser==3.12",
+                        "pyee==14.0.0","typing_extensions==4.16.0"],check=True)
         metadata = folder/"Version.cs"
         metadata.write_text(f'[assembly: System.Reflection.AssemblyVersion("{VERSION}.0")]\n'
                             f'[assembly: System.Reflection.AssemblyInformationalVersion("{VERSION}")]\n',
@@ -42,26 +67,18 @@ def build():
             out.write(exe, "Oboe-helper/"+exe.name)
             runtime = "Oboe-helper/runtime/"
             out.write(listener, runtime+listener.name)
-            out.writestr(runtime+"python312._pth", "Lib\nDLLs\n.\nLib/site-packages\n../tooling/scripts\n")
-            for name in ("LICENSE.txt","python.exe","python312.dll","python3.dll","vcruntime140.dll","vcruntime140_1.dll"):
-                out.write(base/name, runtime+name)
-            def include(path, root, prefix):
-                for file in ([path] if path.is_file() else path.rglob("*")):
-                    rel = file.relative_to(root)
-                    if set(rel.parts) & {"__pycache__", "test", "tests", "idlelib", "tkinter", "ensurepip", "turtledemo"}:
-                        continue
-                    if file.is_file() and file.suffix not in (".pyc",".pdb",".lib") and not file.name.startswith(("tcl86","tk86","_tkinter","_test")):
-                        out.write(file, runtime+prefix+rel.as_posix())
-            for path in (base/"Lib").iterdir():
-                if path.name != "site-packages":
-                    include(path, base, "")
-            include(base/"DLLs", base, "")
-            include(next(site.glob("_cffi_backend*.pyd")),site,"Lib/site-packages/")
-            for name in ("cryptography","cffi","pycparser","PIL","playwright","greenlet","pyee","typing_extensions.py"):
-                include(site/name,site,"Lib/site-packages/")
-                dist = {"PIL":"pillow","typing_extensions.py":"typing_extensions"}.get(name,name)
-                info, = site.glob(dist+"-*.dist-info")
-                include(info,site,"Lib/site-packages/")
+            # Keep the interpreter isolated from the build machine and the user's PATH.
+            with ZipFile(embedded) as python:
+                for name in python.namelist():
+                    if name!="python314._pth":
+                        out.writestr(runtime+name,python.read(name))
+            out.writestr(runtime+"python314._pth", "python314.zip\n.\nLib/site-packages\n../tooling/scripts\n")
+            for file in sorted(site.rglob("*")):
+                rel = file.relative_to(site)
+                if rel.parts[0] in ("bin","Scripts","include") or set(rel.parts) & {"__pycache__","tests","test"}:
+                    continue
+                if file.is_file() and file.suffix not in (".pyc",".pdb",".lib"):
+                    out.write(file, runtime+"Lib/site-packages/"+rel.as_posix())
     print(target, target.stat().st_size, hashlib.sha256(target.read_bytes()).hexdigest())
 
 

@@ -61,6 +61,8 @@ footer{padding-top:20px}
 <div class="row">Newton app <b id="version">–</b></div>
 <div class="row"><span id="channel">Updates</span> <button id="check">Check for updates</button></div>
 <p id="release" role="status"></p>
+<p id="githubRelease" role="status"></p>
+<a id="downloads" href="https://github.com/Kcspaceman/oboe/releases/latest" target="_blank" rel="noreferrer">View downloads on GitHub</a>
 <div id="publicFeed">
 <label><input id="automatic" type="checkbox"> Check every three days</label>
 <p id="alertHint"></p>
@@ -72,7 +74,7 @@ footer{padding-top:20px}
 <details><summary>Connection help &amp; diagnostics</summary>
 <p><b>No contact?</b> Keep both devices on the same trusted LAN. Choose the address on the Newton’s network, avoiding VPN adapters. Check the port and allow incoming TCP on your private network. Guest Wi-Fi can isolate devices. Direct HTTP pages may bypass the helper entirely.</p>
 <p><b>Some pages fail?</b> Try another site. Sign-in, interactive apps and sites that block automated access may be unavailable. On Windows, choose Enable previews from the Oboe tray icon to download Chromium. In the source edition, follow the preview instructions in the README.</p>
-<p><b>Updates</b> The Newton checks this helper for a package. The helper uses a local package unless you set up a signed GitHub release feed. Approve helper upgrades on this computer.</p>
+<p><b>Updates</b> Check here for new releases on GitHub. Follow the download link to choose the files you want. The Newton checks the package on this PC.</p>
 <p><b>Stopping</b> Close the helper with Quit Oboe Helper in the Windows tray or Ctrl+C in a source terminal. Closing this page leaves it running.</p>
 <button id="clear">Clear browsing caches</button> <span id="cleared" role="status"></span>
 <p>Removes temporary sections, images, previews and recent device records. Close Oboe to clear its session separately.</p>
@@ -101,7 +103,11 @@ async function change(path,body){
 }
 function showFeed(r){
   const local=r.channel==='private'
-  set('channel',local?'Local updates':'GitHub / '+r.channel)
+  set('channel',local?'GitHub releases':'GitHub / '+r.channel)
+  el('downloads').hidden=!local
+  const gh=r.github
+  set('githubRelease',gh?'On GitHub: Oboe '+gh.app+(gh.helper?' and Oboe Helper '+gh.helper:''):
+    gh===null?'Could not reach a published release. Try the link below.':'')
   el('automatic').checked=r.automatic
   set('alertHint',r.tray?'Windows shows a tray alert for new versions. You decide when to install.':'Check here for results. You decide when to install.')
   set('when',r.last?'Last attempt '+new Date(r.last*1000).toLocaleString():'No checks yet')
@@ -111,6 +117,10 @@ function showFeed(r){
   el('stage').dataset.version=r.helper||''
   if(!local&&r.upgrade)set('stage',(el('stage').dataset.tray==='true'?'Update and restart helper ':'Download helper ')+r.helper+' ('+Math.ceil(r.helperBytes/1048576)+' MiB)')
   const hint=local&&r.upgrade?'Oboe Helper '+r.helper+' is available in your update folder. ':''
+  if(local){
+    set('release',hint+(r.version?'On this PC: Oboe '+r.version+' for the Newton.':r.status==='unchecked'?'':'No local package available.'))
+    return
+  }
   set('release',hint+(r.version?'Oboe '+r.version+' / '+Math.ceil(r.bytes/1024)+' KiB. '+r.notes+(r.status==='helper'?' Upgrade the helper first.':''):
     r.status==='unchecked'?'Ready to check.':r.status==='unconfigured'?'No package configured.':'Could not verify a current release. Try again later.'))
 }

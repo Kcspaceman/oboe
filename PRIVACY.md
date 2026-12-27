@@ -20,6 +20,6 @@ A page preview opens the site in Chromium on the computer. It may load pictures,
 
 GitHub hosts the source and setup pages. The site adds no analytics scripts.
 
-When you check for updates, the Newton asks your helper for a package. A local check looks in a folder on that computer. If you configure a signed GitHub feed, GitHub receives the computer's IP address and request details. The update request doesn't include browsing history.
+When you check for updates, the Newton asks your helper for a package. A local check looks in a folder on that computer. When the helper checks GitHub for a new release, GitHub receives the computer's IP address and request details. The update request doesn't include browsing history.
 
 Automatic checks are off by default. If you opt in, the helper checks every three days while running. It saves your choice, the last check time and the versions already announced in its folder. Windows notifications can show those version numbers.

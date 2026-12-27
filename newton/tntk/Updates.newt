@@ -138,7 +138,7 @@ OboeUpdates := {
         self.savedItem:=OboePackages:Save(response.body,"Oboe-"&chosen.version&".pkg");
         if not savedItem then OboeWire:Fail("In Box did not accept the update");
         response.body:=nil; completed.body:=nil;
-        self:Message("saved","Saved to In Box. IC/VC controls replacement. Leave Old package set to Keep while removal is under review.");
+        self:Message("saved","Saved to In Box. Close Oboe before installing. IC/VC controls whether an existing copy can be replaced.");
       end onexception |evt| do begin
         local detail:="Check free space and old packages in In Box.";
         if IsString(CurrentException().message) then detail:=CurrentException().message;
@@ -165,7 +165,7 @@ OboeUpdates := {
       return self:Message("available","Available: "&f[3]&"  ("&NumberStr((bytes+1023) div 1024)&" KiB)\r\rWhat's new\r"&f[6]);
     end;
     if Length(f)<>2 then OboeWire:Fail("Invalid update reply");
-    if StrEqual(f[1],"current") then return self:Message("current","Oboe is up to date.");
+    if StrEqual(f[1],"current") then return self:Message("current","You have the same version as your helper.");
     if StrEqual(f[1],"older") then return self:Message("older","The helper only has an older release.");
     if StrEqual(f[1],"unconfigured") then return self:Message("unconfigured","The helper has no update folder configured.");
     if StrEqual(f[1],"helper") then return self:Message("helper","Update Oboe Helper on your computer, then check again.");

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.0 and Oboe Helper 1.0.2
+
+The first public release of Oboe for the MessagePad 2100 and Einstein. The helper dashboard can check [GitHub Releases](https://github.com/Kcspaceman/oboe/releases) for new versions of Oboe and Oboe Helper. Choose which files to download when you're ready.
+
 ## 1.0.0-rc.2 and Oboe Helper 1.0.1
 
 Oboe now uses its own timer to restore the backlight if it times out while a page is loading.

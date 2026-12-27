@@ -7,7 +7,7 @@ from pathlib import Path
 
 import oboe_updates as local
 from helper_state import VERSION
-from release_feed import version
+from release_feed import read_asset, version
 
 PERIOD = 3 * 86400
 STATE = 'update-checks.json'
@@ -20,8 +20,27 @@ def app_version(value):
         return (int(a),int(b),int(c),{None:2,'rc':1,'beta':0}[kind],int(d or 0),int(e or 0))
 
 
+def github_release():
+    """Read public version information only. Never use a URL from the response."""
+    url = 'https://api.github.com/repos/Kcspaceman/oboe/releases/latest'
+    data = json.loads(read_asset(url, 512*1024, 8))
+    match = re.fullmatch(r'v([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})', data['tag_name'])
+    if not match or data['draft'] is not False or data['prerelease'] is not False:
+        raise ValueError('Expected a stable release')
+    assets = {a['name'] for a in data['assets'] if a['state']=='uploaded'}
+    if 'Oboe.pkg' not in assets:
+        raise ValueError('Release has no Newton package')
+    result = {'app':match[1]}
+    helper = re.search(r'\bOboe Helper ([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})(?![0-9.-])',
+                       (data.get('name') or '')+'\n'+(data.get('body') or ''))
+    if helper and 'Oboe-helper-Windows.zip' in assets:
+        result['helper'] = helper[1]
+    return result
+
+
 class Alerts:
-    def __init__(self, home, folder, feed, clients, notify=None):
+    def __init__(self, home, folder, feed, clients, notify=None, lookup=None):
+        self.lookup = lookup
         self.home, self.folder, self.feed = Path(home), folder, feed
         self.clients, self.notify = clients, notify
         self.lock = threading.RLock()
@@ -81,7 +100,11 @@ class Alerts:
         known = [v for v in known if v]
         if not known:
             try:
-                known = [app_version(local.load(self.home/'releases',local.LATEST)['version'])]
+                if (self.home/'releases'/local.LATEST).is_file():
+                    current = local.load(self.home/'releases',local.LATEST)
+                else:
+                    current = json.loads(local.read_limit(self.home/'newton/tntk/release.json',2048))
+                known = [app_version(current['version'])]
             except (OSError,ValueError,KeyError,TypeError):
                 return False
         return any(v and v < target for v in known)
@@ -96,6 +119,17 @@ class Alerts:
                     return self.info()
             result = self.read()
             app = result.get('version','')
+            helper = result.get('helper') if result.get('upgrade') else None
+            if self.lookup and not self.feed:
+                try:
+                    published = self.lookup()
+                    result['github'] = published
+                    if app_version(published['app']) > (app_version(app) or ()):
+                        app = published['app']
+                    if 'helper' in published and version(published['helper']) > version(helper or VERSION):
+                        helper = published['helper']
+                except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                    result['github'] = None
             newer = self.newer_app(app)
             with self.lock:
                 self.result = result
@@ -105,9 +139,9 @@ class Alerts:
                     if newer and app != self.settings['app']:
                         notices.append('Oboe '+app)
                         changes['app'] = app
-                    if result.get('upgrade') and result['helper'] != self.settings['helper']:
-                        notices.append('Oboe Helper '+result['helper'])
-                        changes['helper'] = result['helper']
+                    if helper and helper != self.settings['helper']:
+                        notices.append('Oboe Helper '+helper)
+                        changes['helper'] = helper
                 try:
                     self.save(**changes)
                 except OSError:

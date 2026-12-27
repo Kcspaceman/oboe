@@ -4,7 +4,7 @@ If you just want to run the helper, skip the Newton tools and go straight to the
 
 ## A note about the compiler
 
-The RC2 build uses local Windows versions of [tntk](https://github.com/ekoeppen/tntk) and [NEWT0](https://github.com/ekoeppen/NEWT0) with changes for NewtonScript compilation and packaging. Those changes aren't in this repository. The steps below assume you already have a compatible compiler. We haven't reproduced RC2 with the stock upstream tools.
+The 1.0 build uses local Windows versions of [tntk](https://github.com/ekoeppen/tntk) and [NEWT0](https://github.com/ekoeppen/NEWT0) with changes for NewtonScript compilation and packaging. Those changes aren't in this repository. The steps below assume you already have a compatible compiler. We haven't reproduced 1.0 with the stock upstream tools.
 
 You'll also need Python 3.12 and your own **Newton 2.1** platform file from the Newton Toolkit. You can build without a ROM.
 
@@ -27,7 +27,7 @@ py -3.12 -m venv .venv
 
 The build produces `newton/tntk/Oboe.pkg`, which you can [install on a MessagePad 2100 or in Einstein](https://kcspaceman.github.io/oboe/setup.html).
 
-## Compare your build with RC2
+## Compare your build with 1.0
 
 [build-inputs.json](build-inputs.json) lists the SHA-256 hashes of the compiler, platform file and Newton package used here. A different compiler can change the result. To check your copy, run
 
@@ -45,10 +45,9 @@ For the Python helper ZIP, use the same environment and run
 .\.venv\Scripts\python.exe tooling/scripts/package_helper.py
 ```
 
-For the portable Windows tray version, build the Newton package first. You'll need a standard 64-bit Windows Python 3.12 installation and the .NET Framework x64 C# compiler.
+For the portable Windows tray version, build the Newton package first. You'll need the .NET Framework x64 C# compiler. The packaging script downloads the [64-bit Python 3.14.11 embeddable distribution](https://www.python.org/downloads/release/python-31411/) from Python.org, checks its SHA-256 hash and installs the Windows dependencies into a temporary folder.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-preview.txt
 .\.venv\Scripts\python.exe tooling/scripts/package_windows.py
 ```
 

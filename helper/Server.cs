@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("Oboe Helper")]
 [assembly: AssemblyDescription("Oboe Helper for Newton")]
 class Server {
-    [DllImport("python312.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+    [DllImport("python314.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
     static extern int Py_Main(int argc, IntPtr argv);
 
     static int Main(string[] args) {
