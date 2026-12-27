@@ -7,3 +7,12 @@ a{color:#075853;text-underline-offset:.19em}a:hover{color:#a34216}aside{margin-t
 .screen{display:block;width:min(320px,88vw);aspect-ratio:2/3;background:url(home.png) center/contain no-repeat;box-shadow:0 8px 30px #112c2630;border-radius:5px}
 
 .pen::before{content:"✍️ "}.network::before{content:"🌐 "}
+article{min-width:0;overflow-wrap:anywhere}
+aside{margin-inline:auto}
+audio{max-width:100%}
+h2{margin:1.4em 0 .4em;line-height:1.2;scroll-margin-top:1em}
+h2+p{margin-top:0}
+code{font-size:.93em}
+.command{display:block;margin-top:.55em;padding:.6em .85em;border-left:3px solid #075853;background:#ececdf}
+.command span{white-space:nowrap}
+@media(max-width:740px){aside{margin-top:1em}ol,ul{padding-left:1.45em}}

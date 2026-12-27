@@ -1,15 +1,54 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Oboe questions</title><link rel="stylesheet" href="style.css"></head>
-<body><header><a href="index.html">Oboe</a> / FAQ</header><article>
-<h1>What can I read?</h1>
-<p>Direct mode handles HTTP, small GIFs and simple GET forms. Auto uses the helper for HTTPS and converted pictures. Press Page Down at the end of a reading section to continue.</p>
-<h2>Can the Newton find my helper?</h2><p>With no address saved, Oboe looks once on first use in Auto mode. Start Oboe Helper 0.10.5 or later on the same network. Use Find Helper in Preferences to look again. If a list is already available, tap Choose helper and then Search again. You can always enter the address from the dashboard yourself.</p>
-<h2>Why did the connection fail?</h2><p>Try The first website on Home. If that works, check the helper address and port. Keep both devices on the same trusted network. Guest Wi-Fi and firewall rules can block contact.</p>
-<h2>Why is a page incomplete?</h2><p>Some sites block access or depend on scripts. For a snapshot, enable previews in the helper tray menu, tap the page title and choose Page preview. Oboe does not support secure sign-in or streaming.</p>
-<h2>Can I use a Newton Keyboard?</h2><p>Yes. Press Tab to highlight a link and Return to open it. The left and right arrows move through your history. Command-L opens an address and Command-B opens Bookmarks.</p>
-<h2>How can I save battery power?</h2><p>In Preferences, choose Display &amp; input and select Turn off backlight while loading. If the light was on, Oboe turns it off during the wait and restores it when the page is ready. With this option off, Oboe still restores a light that timed out during loading.</p>
-<h2>Will I get an update alert?</h2><p>Open the helper dashboard and choose Check for updates. Turn on <strong>Check every three days</strong> to get Windows tray alerts when the helper finds a newer version of Oboe or Oboe Helper. Click an alert to review the update. A local folder reports the versions it contains. A signed GitHub feed can also deliver helper upgrades. Installation requires your approval.</p>
-<h2>How do I update?</h2><p>With the helper running, Check for Updates can download a package to In Box. If Put Away says Oboe is already on Internal, check In Box → i → IC/VC Prefs → Packages. Leave Old package set to Keep while we investigate the MP2100 deletion issue.</p>
-<h2>Known issues</h2>
-<p>Deleting Oboe has caused crashes on a MessagePad 2100. Avoid manual removal when upgrading.</p>
-<p><a href="https://github.com/Kcspaceman/oboe/blob/main/SUPPORT.md">Details and reporting</a></p>
-<p><a href="setup.html">Setup</a> · <a href="https://github.com/Kcspaceman/oboe/issues">Report a problem</a></p></article></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Oboe | Reading tips and questions</title>
+  <link rel="icon" href="reed.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a href="index.html">Oboe</a> / FAQ</header>
+<article>
+  <h1>Reading tips and questions</h1>
+  <h2>Where should I start?</h2>
+  <p>With the Newton alone, try <strong>The first website</strong> or <a href="setup.html#shelf">your own software shelf</a>. With the helper running, look in <strong>Newton &amp; retro</strong> for NewtonTalk and Low End Mac. There's also Wiby for finding small sites and a choice of regular and lighter news pages.</p>
+
+  <h2>Can I change the type?</h2>
+  <p>Yes. Tap <strong>i</strong>, open <strong>Preferences</strong> and choose <strong>Reading</strong>. Try New York with relaxed spacing for a long article, or Geneva with compact spacing for a directory. You can also adjust the size, use bold text and set pictures to <strong>Tap to load</strong>.</p>
+
+  <h2>Where did the rest of the article go?</h2>
+  <p>The helper divides long pages into sections to fit the Newton's memory. Press Page Down at the bottom to carry on. If the connection drops, <strong>Try again</strong> asks for that section. If the helper has forgotten it, <strong>Reload</strong> starts the article over.</p>
+  <p>Hold Back or Forward to choose a page from your history. When Oboe finds a site's navigation, <strong>Site menu</strong> lets you change sections without scrolling back up.</p>
+
+  <h2>Will my scribbles still be there tomorrow?</h2>
+  <p>Ink on a page is temporary. To keep a passage, choose <strong>Copy page text</strong> from the <strong>i</strong> menu and paste it into Notes. You'll get the current section or an excerpt, along with the address. Saved bookmarks survive closing Oboe.</p>
+
+  <h2>Does the Newton Keyboard work?</h2>
+  <p>Tab and Shift-Tab move between links. Return follows one. Space pages down. The left and right arrows go Back and Forward.</p>
+  <ul>
+    <li>Command-L opens an address. Command-R reloads the page.</li>
+    <li>Command-B opens Bookmarks. Command-D opens the bookmark editor for the current page.</li>
+    <li>Command-Y shows your history. Command-H takes you Home.</li>
+  </ul>
+
+  <h2>What happens to the backlight?</h2>
+  <p>If it times out during a slow load, Oboe brings it back when the page is ready. To save batteries, open <strong>Display &amp; input</strong> in Preferences and select <strong>Turn off backlight while loading</strong>. If the light was off to begin with, it stays off.</p>
+
+  <h2>Why is a picture missing?</h2>
+  <p>In Direct mode the Newton handles small GIFs and offers <strong>Load image</strong> for larger ones it can manage. Some are simply too big. The helper scales pictures on the computer and can handle JPEGs and PNGs too.</p>
+
+  <h2>Can I see the original layout?</h2>
+  <p>Enable previews in the <a href="https://github.com/Kcspaceman/oboe/blob/main/helper/Quickstart.md">helper</a>. Tap the page title, choose <strong>Page preview</strong> and tap the title again to return. It's a snapshot. Some sites block access or depend on scripts, so pages can be incomplete. Use another browser for signing in or streaming.</p>
+
+  <h2>Why can't Oboe find my computer?</h2>
+  <p>First try a plain HTTP page in Direct mode. If that works, check that the helper is running and both devices can reach each other. Guest Wi-Fi and firewall rules can get in the way.</p>
+  <p>Oboe looks once in Auto mode with no helper address saved. Tap <strong>Find Helper</strong> in Preferences. If you already see <strong>Choose helper</strong>, tap it and select <strong>Search again</strong>. If discovery is blocked, enter the full Newton helper address shown on the computer, including the port.</p>
+
+  <h2>How do updates work?</h2>
+  <p>There is no public update feed yet. <strong>Check for updates</strong> on the Newton asks your helper for a package. A download goes to In Box. If you have a local collection of builds, the helper dashboard can check it every three days and show a Windows tray alert. This is off by default.</p>
+  <p><strong>Keep any existing copy of Oboe on your MP2100.</strong> Removing Oboe has caused crashes. If Put Away refuses a second copy, leave IC/VC's <strong>Old package</strong> setting on <strong>Keep</strong>. See <a href="https://github.com/Kcspaceman/oboe/blob/main/SUPPORT.md">what happened in Einstein and on hardware</a>.</p>
+  <p><a href="setup.html">Setup</a> · <a href="https://github.com/Kcspaceman/oboe/issues">Share a problem or a useful test page</a></p>
+</article>
+</body>
+</html>

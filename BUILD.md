@@ -1,22 +1,59 @@
-# Build Oboe on Windows x64
+# Building Oboe on Windows x64
 
-Use Python 3.12, Git, and a Windows build of [tntk](https://github.com/ekoeppen/tntk/tree/60d90fdbf57386c6b96a988318655d4c385bda85). Follow upstream instructions including recursive submodules, CMake and cDCL. Bring your own Newton 2.1 NTK platform file. No ROM is needed for compilation.
+If you just want to run the helper, skip the Newton tools and go straight to the [Python instructions](helper/Quickstart.md).
 
-Place tntk.exe in tooling/vendor/tntk/build-windows and the platform file named Newton 2.1 in tooling/vendor/tntk/examples/native. Compare both SHA-256 values with build-inputs.json. From the project root run
+## A note about the compiler
+
+The RC2 build uses local Windows versions of [tntk](https://github.com/ekoeppen/tntk) and [NEWT0](https://github.com/ekoeppen/NEWT0) with changes for NewtonScript compilation and packaging. Those changes aren't in this repository. The steps below assume you already have a compatible compiler. We haven't reproduced RC2 with the stock upstream tools.
+
+You'll also need Python 3.12 and your own **Newton 2.1** platform file from the Newton Toolkit. You can build without a ROM.
+
+## Make Oboe.pkg
+
+From the top of the Oboe source tree, arrange these two files as follows.
+
+| File | Where it goes |
+| --- | --- |
+| Windows compiler | `tooling/vendor/tntk/build-windows/tntk.exe` |
+| NTK platform file | `tooling/vendor/tntk/examples/native/Newton 2.1` |
+
+In PowerShell, run
 
 ```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements-helper.txt
-.venv\Scripts\python tooling/scripts/build_oboe.py --release --no-publish
-.venv\Scripts\python verify_build.py
+.\.venv\Scripts\python.exe -m pip install -r requirements-helper.txt
+.\.venv\Scripts\python.exe tooling/scripts/build_oboe.py --release --no-publish
 ```
 
-The local package is newton/tntk/Oboe.pkg. The compiler timestamps each package. The verifier creates a separate Oboe.pkg at the project root only after restoring the recorded four timestamp bytes in memory and matching SHA256SUMS. A different compiler may produce a usable local package with a different identity. Never substitute a mismatching build for a published release.
+Your package is in `newton/tntk/Oboe.pkg`. For a first run, try [setting up Oboe](https://kcspaceman.github.io/oboe/setup.html) on a fresh Einstein installation with 4 MiB of RAM. Keep any [existing copy on a MessagePad](SUPPORT.md) in place.
 
-## Optional helper
+## Compare your build with RC2
 
-Run the [source setup](helper/Quickstart.md) or use the same environment to run tooling/scripts/package_helper.py for a source ZIP. For a portable Windows build install requirements-preview.txt, then run tooling/scripts/package_windows.py after the local Newton build. This requires the .NET Framework x64 C# compiler and a standard Windows Python installation. Outputs go in tooling/runs. ZIP timestamps and runtime files vary by environment. Review third-party notices before redistribution.
+[build-inputs.json](build-inputs.json) lists the SHA-256 hashes of the compiler, platform file and Newton package used here. A different compiler can change the result. To check your copy, run
 
-## Check your build
+```powershell
+.\.venv\Scripts\python.exe verify_build.py
+```
 
-Open the HTTP example on Home with the helper stopped. Start the helper, load Wikipedia over HTTPS and follow a link. Try Back and Forward, close and reopen a saved bookmark. Record the version and device when reporting differences.
+The compiler puts a timestamp in every package. The verifier restores the recorded four timestamp bytes in memory and checks the result against [SHA256SUMS](SHA256SUMS). If it matches, the verifier writes a separate `Oboe.pkg` at the top of the tree. It leaves your original build alone.
+
+## Optional helper archives
+
+For the Python helper ZIP, use the same environment and run
+
+```powershell
+.\.venv\Scripts\python.exe tooling/scripts/package_helper.py
+```
+
+For the portable Windows tray version, build the Newton package first. You'll need a standard 64-bit Windows Python 3.12 installation and the .NET Framework x64 C# compiler.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-preview.txt
+.\.venv\Scripts\python.exe tooling/scripts/package_windows.py
+```
+
+Both archives go in `tooling/runs`. Their contents depend on your local runtime. Check the [third-party notices](NOTICES.md) before sharing a build.
+
+## Give it a spin
+
+With the helper stopped, open **The first website** on the Newton. Start the helper, choose **Auto**, look something up on Wikipedia and follow a link. Try Back and Forward, save a bookmark, then close Oboe and see if you can find your way back.

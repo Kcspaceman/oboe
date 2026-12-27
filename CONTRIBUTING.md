@@ -1,7 +1,9 @@
-# Help improve Oboe
+# A hand with Oboe
 
-Found a page that reads poorly on your Newton? [Open an issue](https://github.com/Kcspaceman/oboe/issues) with a public URL, what you expected to read and what you saw instead. Mention your device, Oboe version and whether you used the helper. Crop personal details out of screenshots.
+If you get Oboe online with an unusual network card, a note about which card and driver worked might save the next Newton owner an afternoon.
 
-Documentation corrections, small test pages and code changes are welcome. For a larger change, open an issue first so we can discuss how it fits the Newton's memory and screen.
+If a page goes wrong, [drop a note on GitHub](https://github.com/Kcspaceman/oboe/issues) with the public address, what you saw, your Newton model or Einstein setup, and whether you used the helper. The Oboe version helps too. If the page is on your home network, a few lines of HTML that show the same problem are especially handy.
 
-To submit a patch, fork the repository, follow the [build guide](BUILD.md) and open a pull request explaining the change and how you tested it. Please share only material you can contribute under GPLv3. Leave out ROMs, platform files and device backups.
+Corrections to the guides and patches are welcome. For a bigger idea, let's talk it over first. Four megabytes and a pen make for some interesting design choices.
+
+If you're sending code, [build Oboe](BUILD.md) and mention what you tried in your pull request. Please share only material you can contribute under GPLv3. Keep ROMs, platform files, device backups and personal details out of the repository.

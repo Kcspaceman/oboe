@@ -2,9 +2,9 @@
 
 ## 1.0.0-rc.2 and Oboe Helper 1.0.1
 
-Oboe now tracks the backlight during a page load without changing the Newton system idle routine. The MP2100 deletion issue remains under investigation. See [known issues](SUPPORT.md).
+Oboe now looks after the backlight during a page load without changing the Newton's system idle routine. That fixed a hang after removal in Einstein. We still need to check it on hardware. [Keep your existing copy on an MP2100](SUPPORT.md).
 
-In the helper dashboard, turn on **Check every three days** for Windows alerts about both products. Click an alert to review available versions. You must confirm before installing a helper upgrade.
+The helper can check for newer versions of Oboe and the helper every three days. Windows tray alerts open the dashboard for review. Checks are off by default, and installing a helper upgrade takes a separate confirmation.
 
 ## Oboe Helper 1.0.0
 

@@ -1,21 +1,25 @@
-# Privacy
+# What stays where?
 
-Oboe stores preferences, bookmarks and cached pages on the Newton. Packages you download stay in In Box until you handle them. Treat backups as browsing data.
+## On your Newton
 
-## Finding a helper
+Bookmarks and preferences stay on the Newton. Oboe also keeps a temporary copy of recent pages so Back can take you straight to where you were reading. Closing Oboe clears that session, including any ink on the pages. Downloaded packages stay in In Box until you deal with them. A Newton backup may contain browsing data.
 
-When you first open Oboe in Auto mode without a helper address, it sends a short discovery request on the local network. Nearby helpers can reply with their addresses. The request contains no page or bookmark information. Compare the address with your computer before choosing it.
+## On your network
 
-## Who sees a page request?
+The first time you open Oboe in Auto mode without a helper address, it sends a short request asking nearby helpers to identify themselves. The request contains no page or bookmark information. Match the reply to the address on your computer before choosing it.
 
-Direct HTTP sends the address and content across the network in clear text. With Oboe Helper, your computer receives the address and search terms and requests the page for you. For HTTPS addresses, the helper automatically encrypts its connection to the website. The link between the Newton and the helper remains unencrypted. Run the helper only on a trusted network, such as your home network, because anyone who can reach it can use it.
+Direct HTTP sends the address and page in plain text. When you use the helper, your computer sees the address and any search terms. HTTPS protects the connection from that computer to the website. The Newton's end is still plain HTTP. See [Oboe on a home network](SECURITY.md).
 
-A preview can load third-party resources in Chromium. The helper dashboard shows recent client addresses, versions and request counts. Quit the helper to discard its in-memory reading sessions. Review diagnostics before sharing them.
+## On the helper computer
 
-## Who handles updates?
+The dashboard shows recent device addresses, versions and request counts. Under **Connection help & diagnostics**, **Clear browsing caches** removes temporary sections, pictures, previews and recent device records. You can also quit the helper. Review any diagnostics before sharing them.
 
-The Newton asks your local helper for an update. By default the helper checks a local package. With the project's signed update feed enabled, the helper contacts GitHub for releases published by Kcspaceman in [Kcspaceman/oboe](https://github.com/Kcspaceman/oboe/releases). GitHub receives the computer's IP address and request details. Browsing history is not part of the update request.
+A page preview opens the site in Chromium on the computer. It may load pictures, scripts and other resources from third parties.
 
-Automatic checks are off by default. If you enable them, the helper checks every three days while running. It saves your choice, the last check time and the versions already announced in the helper folder. The Windows tray can show version numbers in a notification.
+## On GitHub
 
-GitHub also hosts the project website. The site adds no analytics scripts.
+GitHub hosts the source and setup pages. The site adds no analytics scripts.
+
+There is no public update feed yet. The Newton asks your helper for updates. A local check looks for a package on that computer. If you configure a signed GitHub feed, GitHub receives the computer's IP address and request details. The update request doesn't include browsing history.
+
+Automatic checks are off by default. If you opt in, the helper checks every three days while running. It saves your choice, the last check time and the versions already announced in its folder. Windows notifications can show those version numbers.
