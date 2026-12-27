@@ -1,13 +1,9 @@
-# Oboe on a home network
+# Using Oboe on your network
 
-Oboe is for reading public pages and browsing things like a Newton archive at home. Leave passwords, private messages and anything else you'd mind someone reading to another device.
+The Newton connects to Oboe Helper over HTTP, and the helper generally connects to the website over HTTPS. Anyone who can observe traffic on the Newton's side of the connection could read or change it, so use Oboe for public pages and leave passwords and private information out of web forms.
 
-The Newton speaks plain HTTP. With an HTTPS site, the encrypted part of the trip runs between your computer and the website. Anyone able to watch the Newton's connection to the computer could read or change what passes between them.
+Run the helper on a network you trust and leave port forwarding off, since other devices that can reach the helper can use it to request pages through your PC. As with any Newton software, install packages from sources you trust.
 
-Keep Oboe Helper on a network you trust. Other devices that can reach its port can ask it to fetch pages through your computer. Leave port forwarding off and keep any exceptions for local sites narrow.
+## Getting in touch
 
-For Newton packages, stick to sources you trust. If the author provides a checksum, you can compare it with your copy before installing.
-
-## Spotted a problem?
-
-If GitHub offers private reporting for this repository, use it for sensitive details. Otherwise, [open an issue](https://github.com/Kcspaceman/oboe/issues) asking for a private way to get in touch. Leave the details out of the public thread.
+For a sensitive report, use GitHub's private reporting option if available, or [open an issue](https://github.com/Kcspaceman/oboe/issues) asking for a private way to get in touch before sharing the details.

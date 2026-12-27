@@ -12,20 +12,26 @@
 <main>
   <article>
     <h1>A web browser for the Apple Newton</h1>
-    <p>Oboe runs on the MessagePad 2100 and in Einstein. If you've already got a Newton talking to your home network, try using it to browse your collection of Newton software.</p>
-    <p><a href="setup.html">Setup</a> · <a href="faq.html">Tips and FAQ</a> · <a href="demo.gif">Demo</a> · <a href="https://github.com/Kcspaceman/oboe">GitHub</a></p>
-    <p>Oboe is available as source code for now. See the <a href="https://github.com/Kcspaceman/oboe/blob/main/BUILD.md">compiler notes</a> before you start a build.</p>
+    <p>Oboe is a NewtonScript application for the MessagePad 2100 and the Einstein emulator. It lays out web pages to fit the Newton's screen, using the same fonts, pen input and scrolling controls you use in other Newton applications.</p>
+    <p><a href="setup.html">Setup</a> · <a href="faq.html">FAQ</a> · <a href="demo.gif">Demo</a> · <a href="https://github.com/Kcspaceman/oboe">GitHub</a></p>
 
-    <h2>A shelf for your Newton</h2>
-    <p>Put a few packages on <a href="setup.html#shelf">your own web server</a> and tap a filename with the pen to save it to In Box. Plain HTTP will do. The Newton can also display small GIFs, submit simple search forms and visit <a href="http://info.cern.ch/hypertext/WWW/TheProject.html">the first website</a> all on its own.</p>
+    <h2 class="pen">Features</h2>
+    <ul>
+      <li>Bookmarks for your favourite sites, including a selection of Newton and vintage computing sites. UNNA is already bookmarked so you can browse for Newton software and download packages to In Box.</li>
+      <li>Headings, lists, tables, links and captions, with a choice of typeface, size, contrast and line spacing.</li>
+      <li>Pen input in search boxes and other text fields, as well as <a href="faq.html#keyboard">Newton Keyboard support</a>.</li>
+      <li>Tap the up and down arrows to move a page at a time, or the dot between them to jump to the top or bottom.</li>
+      <li>Back and Forward with a history of pages you've visited. Oboe remembers your place and keeps recent pages in a cache.</li>
+      <li>Pictures in 16 levels of greyscale, converted from GIF, JPEG, PNG and WebP by Oboe Helper on your PC.</li>
+    </ul>
 
-    <h2 class="pen">Look up the Newton on a Newton</h2>
-    <p>For HTTPS, run <a href="https://github.com/Kcspaceman/oboe/blob/main/helper/Quickstart.md">Oboe Helper</a> on a computer at home. Open <a href="https://www.wikipedia.org/">Wikipedia</a> and write <em>Apple Newton</em> in the search box. The text appears first and the photographs follow in 16 shades of gray.</p>
-    <p>Try the same article in Geneva and New York. Adjust the spacing, circle a detail with the pen, or copy the text into Notes. Page Down carries on to the next section of a long article. Hold Back to pick up where you left off on an earlier page.</p>
-    <p>The helper talks HTTPS to the site. The Newton talks plain HTTP to the helper, so stick to public reading on a network you trust.</p>
+    <h2>Browsing the web</h2>
+    <p>The Newton can open HTTP pages, submit simple forms and display small GIFs on its own. With <a href="https://github.com/Kcspaceman/oboe/blob/main/helper/Quickstart.md">Oboe Helper</a> running on a PC on the same network, you can read Wikipedia, visit Amazon and catch up on the latest news from CBC or MacRumors. Oboe opened most of the modern sites we tried, although pages that rely on JavaScript can be incomplete.</p>
+    <p>In a test of 12 web pages with Einstein and Oboe Helper running on the same PC, the first screen of each page took about five seconds to appear on average. Pictures can continue to load as you read, and timings on a MessagePad will vary with the site and your connection.</p>
+    <p>The Newton connects to the helper over HTTP and the helper generally connects to the website over HTTPS.</p>
 
-    <h2 id="tune">One more tap</h2>
-    <p>Oboe plays a little tune when you open it. On the Newton, tap the welcome picture to hear it again.</p>
+    <h2 id="tune">Oboe's startup tune</h2>
+    <p>You can play the tune again on the Newton by tapping the illustration on the welcome screen.</p>
     <audio controls preload="none" aria-label="Oboe's two-second startup tune" src="https://raw.githubusercontent.com/Kcspaceman/oboe/main/newton/assets/welcome-ink-flourish-brisk.wav"></audio>
   </article>
   <aside>

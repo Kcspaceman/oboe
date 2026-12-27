@@ -1,49 +1,44 @@
 # Oboe
 
-Oboe is a new web browser for the **Apple Newton MessagePad 2100**. It also runs in [Einstein](https://github.com/pguyot/Einstein).
+Oboe is a web browser for the **Apple Newton MessagePad 2100** and the [Einstein emulator](https://github.com/pguyot/Einstein), written in NewtonScript for Newton OS 2.1.
 
-There's something especially satisfying about using a Newton to go looking for Newton software. Point Oboe at a copy of the UNNA archive on your home network, follow the links with the pen and tap a `.pkg` file. It lands in your In Box.
+Reading an article in Oboe is much like reading a Newton Book. The text flows to the width of the screen in the Newton's own fonts, and you turn the pages with the familiar scroll arrows. If you follow a link halfway through an article, tapping Back returns you to the paragraph you were reading.
 
-Or you could read the morning news.
+[![Opening MacRumors from Bookmarks and paging through the news in Oboe](docs/demo.gif)](docs/demo.gif)
 
-[![Oboe opens MacRumors from Bookmarks and pages down to a photograph on the Newton screen](docs/demo.gif)](docs/demo.gif)
+*Reading MacRumors in Oboe, captured in Einstein with 4 MiB of RAM and Oboe Helper running on the PC.*
 
-*MacRumors via Oboe Helper, captured in Einstein.*
+## Features
 
-**Source code only for now.** The [build notes](BUILD.md) explain what's needed to make a package. The compiler used for RC2 includes changes that aren't in this repository. If you already have Oboe on a MessagePad, [keep that copy in place](SUPPORT.md).
+- **Bookmarks** for your favourite sites, with a selection of Newton, vintage computing, reference and news sites to get you started. UNNA is already bookmarked, making it easy to browse for Newton software and download packages to In Box.
+- **Web pages** with headings, numbered and bulleted lists, tables, quotations, links and picture captions. You can choose Geneva or New York and adjust the type size, spacing and contrast.
+- **Pen input** in text fields, so you can write a search term directly into a page. You can also mark up a page temporarily in ink or copy text and the page address into Notes.
+- **Page navigation** using the Newton's up and down arrows. Tap either arrow to move a screenful at a time, or tap the dot between them to jump to the top or bottom of the page.
+- **Back and Forward** with a history of recently visited pages. Holding either arrow lets you choose a page from the list, and Oboe can often bring it back from the cache without another download.
+- **Newton Keyboard support** for entering addresses, filling in forms, selecting links and moving between pages. The [FAQ lists the keyboard shortcuts](https://kcspaceman.github.io/oboe/faq.html#keyboard).
+- **Direct HTTP** for browsing, submitting simple forms and displaying small GIFs using the Newton's own internet connection.
+- **HTTPS** with [Oboe Helper](helper/Quickstart.md) running on a PC on the same network. You can read Wikipedia, visit Amazon or catch up on the latest news from sites such as CBC and MacRumors.
+- **Pictures in 16 levels of greyscale**, converted from GIF, JPEG, PNG and WebP by Oboe Helper and scaled to fit the screen. You can start reading while the pictures load or choose which ones to download as you go.
+- **Page load times** averaged about five seconds in a test of 12 pages with Einstein and Oboe Helper on the same PC. We timed how long it took for the first screen to appear, with pictures still loading in the background.
 
-## Two ways to get online
+## Browsing the modern web
 
-Oboe reads plain HTTP pages, follows links, submits simple search forms and displays small GIFs on its own. Try **The first website** on the welcome screen, or [put a few Newton packages on your own web server](https://kcspaceman.github.io/oboe/setup.html#shelf).
+Oboe Helper handles the connection to the website and divides longer articles into sections that fit in the Newton's memory. The Newton itself lays out the text and handles the links, forms and scrolling. On pages where Oboe finds the site's navigation links, **Site menu** keeps them within reach as you read. If you'd like to see the original layout, **Page preview** displays a snapshot of the page as it appears in Chromium on the PC.
 
-For HTTPS, run [Oboe Helper](helper/Quickstart.md) on a computer at home. It fetches pages, splits long articles into sections and scales photos to the screen in 16 shades of gray. The Newton lays out the text so you can start reading while the pictures arrive.
+With the helper, we could browse most of the modern sites we tried, although pages that rely on JavaScript can be incomplete. The Newton connects to the helper over HTTP, and the helper generally connects to the website over HTTPS.
 
-Open Wikipedia from Bookmarks and try writing *Apple Newton* in the search box. There's also a **Newton & retro** group with UNNA, NewtonTalk and Low End Mac. Add your own favorites and they'll be there next time you open Oboe.
+## Getting started
 
-Some sites depend on scripts and come through only in part. If you're curious about the original layout, the helper can send a snapshot. The Newton's connection to the helper is plain HTTP, even for HTTPS sites, so stick to public pages on a network you trust.
+You'll need a networked MessagePad 2100 or Einstein with 4 MiB of RAM, Newton OS 2.1, Newton Internet Enabler and [NHttpLib 3.5](https://40hz.org/Pages/newton/packages/nhttplib/). Install **Oboe.pkg** with your usual Newton package installer and open Oboe in Extras.
 
-## ✍️ A few things to try with the pen
-
-- **Try New York or Geneva.** In **Preferences → Reading**, change the type size and spacing, or set pictures to **Tap to load**.
-- **Circle something on the page.** The ink is temporary. For something worth keeping, use **Copy page text** in the **i** menu and paste it into Notes.
-- **Hold Back or Forward** to pick a page from your history. Oboe remembers your place and can reuse cached text. If a **Site menu** appears, you can jump to another part of the site without scrolling back up.
-- **Try the dot** beside the Newton's scroll arrows to jump to either end. On a long article, another Page Down at the bottom takes you to the next section.
-- **Tap the welcome picture** to hear the little [startup tune](https://kcspaceman.github.io/oboe/#tune) again. 🎵
-
-With a Newton Keyboard, Tab moves between links, Return opens one and the left and right arrows go Back and Forward. If the backlight times out while you're waiting for a page, Oboe brings it back when the page is ready.
-
-## What you'll need
-
-- A MessagePad 2100 or Einstein with 4 MiB of RAM, Newton OS 2.1, a working network connection, Newton Internet Enabler (NIE) and [NHttpLib 3.5](https://40hz.org/Pages/newton/packages/nhttplib/).
-- [NTox](https://40hz.org/Pages/newton/packages/ntox/) and [IC/VC](https://40hz.org/Pages/newton/packages/icvc/) if you want to use **Put Away** to install packages from In Box.
-- For HTTPS, a computer running the optional helper. You can run it with Python 3.12 or build the Windows x64 tray version.
-
-[Set up your Newton](https://kcspaceman.github.io/oboe/setup.html) · [Reading tips and FAQ](https://kcspaceman.github.io/oboe/faq.html)
+The [setup guide](https://kcspaceman.github.io/oboe/setup.html) covers connecting Oboe to the Windows helper and installing packages from In Box. You can also [run the helper with Python](helper/Quickstart.md).
 
 ## About Oboe
 
-Oboe began in April 2026 as a hobby project. The author, a hobbyist programmer for 20 years, designed the browser and tested it on a real MP2100. Sol 6.1, Sol 6.2 and Astra 6.3 wrote most of the code and helped debug and test it.
+Work on Oboe began in April 2026. The author, a hobbyist programmer for 20 years, designed the browser and tested it on a MessagePad 2100. Sol 6.1, Sol 6.2 and Astra 6.3 wrote most of the code and helped debug and test it.
 
 Development used [Codex](https://openai.com/codex/), [tntk](https://github.com/ekoeppen/tntk) to compile NewtonScript and Einstein for repeatable tests and screenshots. The helper uses Pillow for pictures and, optionally, Playwright and Chromium for previews.
 
-[Known issues](SUPPORT.md) · [Privacy](PRIVACY.md) · [Home network notes](SECURITY.md) · [Pitch in](CONTRIBUTING.md) · [Changes](CHANGELOG.md) · [GPLv3](LICENSE) · [Credits](NOTICES.md)
+🎵 You can [listen to Oboe's startup tune](https://kcspaceman.github.io/oboe/#tune) or play it again on the Newton by tapping the illustration on the welcome screen.
+
+[Help](SUPPORT.md) · [Privacy](PRIVACY.md) · [Home network notes](SECURITY.md) · [Build notes](BUILD.md) · [Contributing](CONTRIBUTING.md) · [Changes](CHANGELOG.md) · [GPLv3](LICENSE) · [Credits](NOTICES.md)

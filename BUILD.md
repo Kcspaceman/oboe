@@ -25,7 +25,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe tooling/scripts/build_oboe.py --release --no-publish
 ```
 
-Your package is in `newton/tntk/Oboe.pkg`. For a first run, try [setting up Oboe](https://kcspaceman.github.io/oboe/setup.html) on a fresh Einstein installation with 4 MiB of RAM. Keep any [existing copy on a MessagePad](SUPPORT.md) in place.
+The build produces `newton/tntk/Oboe.pkg`, which you can [install on a MessagePad 2100 or in Einstein](https://kcspaceman.github.io/oboe/setup.html).
 
 ## Compare your build with RC2
 
@@ -54,6 +54,6 @@ For the portable Windows tray version, build the Newton package first. You'll ne
 
 Both archives go in `tooling/runs`. Their contents depend on your local runtime. Check the [third-party notices](NOTICES.md) before sharing a build.
 
-## Give it a spin
+## Testing the build
 
-With the helper stopped, open **The first website** on the Newton. Start the helper, choose **Auto**, look something up on Wikipedia and follow a link. Try Back and Forward, save a bookmark, then close Oboe and see if you can find your way back.
+You can check direct HTTP by opening **The first website** with the helper stopped. To test HTTPS, start the helper, choose **Auto** and follow a link from a Wikipedia article. Check that Back returns you to the same place in the article and that a bookmark you save is still there after closing and reopening Oboe.

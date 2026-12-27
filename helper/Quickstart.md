@@ -1,56 +1,52 @@
 # Oboe Helper
 
-If you're browsing a home web server over plain HTTP, the Newton has everything it needs. For Wikipedia, Low End Mac and other HTTPS sites, give it a hand with a computer on the same network.
+With Oboe Helper running on a PC on the same network as your Newton, you can browse HTTPS sites and read articles that would otherwise be too large to fit in the MessagePad's memory.
 
-The computer fetches the page, breaks long articles into sections and turns big photographs into small grayscale pictures. The Newton draws the text in its own fonts and handles the links, pen and keyboard.
+The helper fetches each page, divides long articles into sections and converts GIF, JPEG, PNG and WebP pictures to 16 levels of greyscale. Oboe lays out the page on the Newton, using its own fonts and controls for reading, following links and filling in forms.
 
-Use a home network you trust. Anyone who can reach the helper can use it. Leave port forwarding off. The Newton's connection to the computer is plain HTTP, so keep passwords and private information out of it.
+The Newton uses HTTP to reach the helper, which generally uses HTTPS to reach the website. Keep the helper on a network you trust and use it for public pages.
 
-## Start the helper
+## Running the Windows helper
 
-### From source with Python 3.12
+On a 64-bit Windows PC, extract **Oboe-helper-Windows.zip** to a folder you can write to and open **Oboe Helper.exe** in the top folder. If Windows asks about network access, allow it on your private network.
 
-In the top folder of the [Oboe source](https://github.com/Kcspaceman/oboe), make a virtual environment with `python -m venv .venv`. Use `python3.12` if that's how your system names it.
+The dashboard opens in your web browser and shows the address to use on the Newton. Closing the dashboard leaves the helper running. Double-click the green O in the Windows tray to reopen it, or right-click the icon to enable previews, start the helper at sign-in or quit.
 
-Activate it with `.\.venv\Scripts\Activate.ps1` in PowerShell or `. .venv/bin/activate` in a Unix shell. Then run
+## Connecting the Newton
+
+1. On its first run in **Auto** mode, Oboe looks for a helper on your network. If you see **Helper found** on the welcome screen, tap it and select **Choose helper**.
+2. Choose the address that matches **Newton helper address** on the dashboard. The address beginning with `127.0.0.1` is for the dashboard on the PC itself.
+3. If you started the helper after opening Oboe, tap **i → Preferences → Find Helper**. If you already have a list of addresses, use **Choose helper → Search again**.
+4. With **Auto** selected, open Wikipedia from Bookmarks and try a search. You'll see the request register on the dashboard.
+
+If Oboe can't find the PC, you can enter the address shown on the dashboard by hand, including `http://` and the port. Discovery uses UDP port 19880, while pages come over TCP port 8080 by default. Guest Wi-Fi and firewall settings can prevent devices from finding each other even when a manual connection works.
+
+## Running the helper with Python
+
+You can also run Oboe Helper using Python 3.12. In the top folder of the [Oboe source tree](https://github.com/Kcspaceman/oboe), create a virtual environment with `python -m venv .venv`, using `python3.12` if that's how your system names it.
+
+Activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `. .venv/bin/activate` in a Unix shell, then run
 
 ```sh
 python -m pip install -r requirements-helper.txt
 python tooling/scripts/serve_oboe_helper.py --bind 0.0.0.0 --port 8080
 ```
 
-This listens on all network interfaces. Allow incoming connections only from your trusted LAN. Leave the terminal open and visit <http://127.0.0.1:8080/> on that computer. Ctrl+C stops the helper.
+This listens on all network interfaces, so limit incoming connections to your home network. While the helper is running, you can open the dashboard at <http://127.0.0.1:8080/> on the PC. Press Ctrl+C in the terminal to stop the helper.
 
-### If you have a Windows x64 build
+## Page previews
 
-Extract **Oboe-helper-Windows.zip** to a writable folder. Keep the files together and open **Oboe Helper.exe** in the top folder. If Windows asks, allow access on your private network only.
+To see a snapshot of the original page layout, choose **Enable previews** from the Windows tray menu. This downloads Chromium and restarts the helper, so let any transfers finish first.
 
-Double-click the green O in the tray to reopen the dashboard. Right-click it to start at sign-in or quit. Closing the dashboard leaves the helper running. Moving the folder can prompt Windows to ask about network access again.
-
-## Connect the Newton
-
-1. Look for **Newton helper address** on the dashboard. That's the address to use on the Newton. The one beginning with `127.0.0.1` only works on the computer itself.
-2. On first use in **Auto** with no saved address, Oboe looks for a helper. Tap **Helper found**, then **Choose helper**. Pick the address that matches the dashboard.
-3. If you opened Oboe before starting the helper, go to **i → Preferences → Find Helper**. If you already have a list, tap **Choose helper → Search again**. You can also write in the whole address, including `http://` and the port.
-4. Choose **Auto**. Open **Bookmarks**, pick Wikipedia and try a search. The dashboard should show the Newton's visit.
-
-If the search for a helper comes up empty, try the address by hand first. Discovery uses UDP port 19880. The pages themselves come over TCP port 8080 by default, so one can work without the other. Check for guest Wi-Fi isolation, firewall rules and a change of address on the computer.
-
-## A peek at the original page
-
-For an occasional look at the site's layout, you can ask Chromium for a snapshot. On Windows, **Enable previews** in the tray menu downloads Chromium and restarts the helper. Let any transfers finish first.
-
-From source, stop the helper, run these commands in the same environment and add `--preview` to the server command above.
+If you're running the Python version, stop the helper, run the following commands in the same environment and add `--preview` to the server command above.
 
 ```sh
 python -m pip install -r requirements-preview.txt
 python -m playwright install chromium
 ```
 
-On a web page, tap the title and choose **Page preview**. Tap the title again to get back to reading.
+On the Newton, tap the title of a web page and choose **Page preview**. Tapping the title again returns you to the article.
 
-## Checking for updates
+## Updates
 
-There is no public update feed yet. The Newton's **Check for updates** asks this helper for a package. The dashboard can check a configured local update folder by hand or every three days if you opt in. Windows tray alerts open the dashboard for review. You choose when to install.
-
-If you already have Oboe on a MessagePad, [keep your installed copy](https://github.com/Kcspaceman/oboe/blob/main/SUPPORT.md). Removing it has caused crashes.
+The Newton's **Check for updates** command asks the helper for a newer Oboe package. If one is available, you can download it to In Box. On the PC, the dashboard lets you check the configured update source yourself or select **Check every three days** for Windows tray notifications.

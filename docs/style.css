@@ -13,6 +13,5 @@ audio{max-width:100%}
 h2{margin:1.4em 0 .4em;line-height:1.2;scroll-margin-top:1em}
 h2+p{margin-top:0}
 code{font-size:.93em}
-.command{display:block;margin-top:.55em;padding:.6em .85em;border-left:3px solid #075853;background:#ececdf}
-.command span{white-space:nowrap}
+.keys li{margin-bottom:.55em}
 @media(max-width:740px){aside{margin-top:1em}ol,ul{padding-left:1.45em}}

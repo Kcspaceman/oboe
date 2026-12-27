@@ -10,38 +10,29 @@
 <body>
 <header><a href="index.html">Oboe</a> / Setup</header>
 <article>
-  <h1>Getting online</h1>
-  <p>Oboe is available as <a href="https://github.com/Kcspaceman/oboe">source code</a> for now. There isn't a prebuilt package or helper to download yet. The <a href="https://github.com/Kcspaceman/oboe/blob/main/BUILD.md">Windows build notes</a> explain what you'll need, including a compatible NewtonScript compiler.</p>
-  <p><strong>Already have Oboe on a MessagePad?</strong> Keep that copy. Removing it has caused crashes on real hardware. See the <a href="https://github.com/Kcspaceman/oboe/blob/main/SUPPORT.md">notes on replacing Oboe</a>.</p>
+  <h1>Setting up Oboe</h1>
+  <p>Oboe runs on an Apple MessagePad 2100 with Newton OS 2.1, or in the <a href="https://github.com/pguyot/Einstein">Einstein emulator</a> configured with 4 MiB of RAM. If you already use your Newton on the network, you can use the same connection for Oboe.</p>
 
-  <h2>First run</h2>
+  <h2>Installing the Newton package</h2>
   <ol>
-    <li>Start with a MessagePad 2100 or Einstein with 4 MiB of RAM and Newton OS 2.1. You'll need Newton Internet Enabler (NIE), a working network card and driver, and <a href="https://40hz.org/Pages/newton/packages/nhttplib/">NHttpLib 3.5</a>. Check the connection in Internet Setup.</li>
-    <li>Transfer Oboe.pkg with your usual Newton package installer. Open <strong>Oboe</strong> in Extras.</li>
-    <li>Tap <strong>The first website</strong> on the welcome screen. If you see CERN's World Wide Web page, you're browsing over HTTP. That's all you need for a plain web server at home.</li>
+    <li>Check that you have Newton Internet Enabler (NIE), the driver for your network card and <a href="https://40hz.org/Pages/newton/packages/nhttplib/">NHttpLib 3.5</a> installed. You can check your connection in Internet Setup.</li>
+    <li>Transfer <strong>Oboe.pkg</strong> with your usual Newton package installer and open <strong>Oboe</strong> in Extras.</li>
+    <li>To check that the Newton can reach the web, tap <strong>The first website</strong> on the welcome screen. CERN still serves this page over HTTP, so you can open it directly on the Newton.</li>
   </ol>
 
-  <h2 id="shelf">A shelf for your Newton</h2>
-  <p>If you already host a copy of UNNA, tap <strong>Open address</strong> and enter its HTTP address. Otherwise, a folder and Python 3 will do for a quick experiment.</p>
+  <h2 class="network">Using Oboe Helper</h2>
+  <p>For Wikipedia and most other sites you'll want <a href="https://github.com/Kcspaceman/oboe/blob/main/helper/Quickstart.md">Oboe Helper</a> running on a PC on the same network. The Newton connects to the helper over HTTP and the helper usually connects to the website over HTTPS.</p>
   <ol>
-    <li>On your computer, make a new folder and put a couple of small Newton .pkg files in it. Anyone who can reach the server can read the folder, so put only those files there.</li>
-    <li>Open a terminal in that folder. Substitute your computer's LAN address for the example address in this command.
-      <code class="command">python -m http.server 8000 <span>--bind</span> 192.168.1.20</code>
-    </li>
-    <li>On the Newton, open <code>http://192.168.1.20:8000/</code> using that same address. Tap a package to save it to In Box. Bookmark the directory if you plan to come back.</li>
-    <li>Press Ctrl+C in the terminal when you're done.</li>
+    <li>On a 64-bit Windows PC, extract <strong>Oboe-helper-Windows.zip</strong> and open <strong>Oboe Helper.exe</strong> in the top folder. If Windows asks about network access, allow it on your private network.</li>
+    <li>Look for <strong>Newton helper address</strong> on the dashboard. If Oboe has already found the PC, tap <strong>Helper found</strong> on the welcome screen, then <strong>Choose helper</strong> and select the matching address.</li>
+    <li>To look for the PC yourself, tap <strong>i</strong>, open <strong>Preferences</strong> and tap <strong>Find Helper</strong>. You can also write the address in the Helper field, including <code>http://</code> and the port number.</li>
+    <li>With the browsing mode set to <strong>Auto</strong>, open <strong>Bookmarks</strong>, choose <strong>Wikipedia</strong> and write a search term in the box. Oboe remembers the helper address for your next visit.</li>
   </ol>
-  <p>Oboe accepts packages up to 512 KiB. Downloading one leaves it in In Box. To install it with <strong>Put Away</strong>, you'll also need <a href="https://40hz.org/Pages/newton/packages/ntox/">NTox</a> and <a href="https://40hz.org/Pages/newton/packages/icvc/">IC/VC</a>.</p>
+  <p>The <a href="https://github.com/Kcspaceman/oboe/blob/main/helper/Quickstart.md">helper guide</a> also covers running the helper with Python 3.12 and enabling page previews.</p>
 
-  <h2 class="network">Adding HTTPS</h2>
-  <ol>
-    <li>Start <a href="https://github.com/Kcspaceman/oboe/blob/main/helper/Quickstart.md">Oboe Helper</a> on a computer on the same network. Leave its dashboard open so you can check the address.</li>
-    <li>On first use in <strong>Auto</strong>, Oboe looks for a helper. Tap <strong>Helper found</strong>, then <strong>Choose helper</strong> and pick the address shown on the dashboard.</li>
-    <li>If you've already opened Oboe, tap <strong>i</strong>, then <strong>Preferences</strong> and <strong>Find Helper</strong>. You can also enter the address by hand, including http:// and the port. Choose <strong>Auto</strong>.</li>
-    <li>Open <strong>Bookmarks</strong> and try Wikipedia or MacRumors. The dashboard should show the Newton's first request.</li>
-  </ol>
-  <p>Keep the helper on a network you trust, with port forwarding off. Other devices that can reach it can use it. The computer makes the HTTPS connection to the site. The Newton's end is plain HTTP, so skip logins and private information.</p>
-  <p><a href="faq.html">Reading tips and troubleshooting</a> · <a href="index.html">About Oboe</a></p>
+  <h2 id="packages">Downloading Newton software</h2>
+  <p>You'll find UNNA under <strong>Newton &amp; retro</strong> in Bookmarks. Tapping a link to a Newton package saves it to In Box, where you can install it with <strong>Put Away</strong> if you have <a href="https://40hz.org/Pages/newton/packages/ntox/">NTox</a> and <a href="https://40hz.org/Pages/newton/packages/icvc/">IC/VC</a>. Oboe can download packages up to 512 KiB.</p>
+  <p><a href="faq.html">Frequently asked questions</a> · <a href="https://github.com/Kcspaceman/oboe/blob/main/SUPPORT.md">Connection help</a> · <a href="index.html">About Oboe</a></p>
 </article>
 </body>
 </html>
